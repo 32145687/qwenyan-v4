@@ -306,6 +306,13 @@ class DesktopGraph @JvmOverloads private constructor(
 
     fun saveThemeMode(mode: String): Boolean = uiPreferences.writeThemeMode(mode)
 
+    /** DSH-08B：创作页执行过程面板开关（默认开；落 ui-preferences.properties）。 */
+    fun readShowExecutionTrace(): Boolean = uiPreferences.readShowExecutionTrace()
+
+    fun writeShowExecutionTrace(value: Boolean) {
+        uiPreferences.writeShowExecutionTrace(value)
+    }
+
     /**
      * 读取已保存的 API Key（用于设置页回显是否已配置；不显示明文）。
      *

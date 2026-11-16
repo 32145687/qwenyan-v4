@@ -80,6 +80,7 @@ private val SETTINGS_NAV = listOf(
         ),
     ),
     SettingsGroup("写作", listOf(SettingsItem("type", "排版"))),
+    SettingsGroup("对话", listOf(SettingsItem("conversation", "对话"))),
     SettingsGroup("高级", listOf(SettingsItem("shortcut", "键盘快捷键"))),
 )
 
@@ -162,6 +163,7 @@ fun SettingsPanel(state: DesktopAppState, onClose: () -> Unit) {
                 ) {
                     when (itemKey) {
                         "theme" -> ThemeSettings(state)
+                        "conversation" -> ConversationSettings(state)
                         "provider" -> ProviderSection(state)
                         "models" -> ModelSettings(state)
                         SETTINGS_USAGE_SECTION -> UsageSettings(state)
@@ -302,6 +304,21 @@ private fun ThemeCard(
             if (active) Text("✓", style = QianyanCodeStyle, color = current.accent)
         }
         Text(desc, style = MaterialTheme.typography.labelSmall, color = current.text3)
+    }
+}
+
+/* ---------------- 对话（DSH-08B） ---------------- */
+
+/**
+ * DSH-08B：创作页执行过程面板开关（默认开）。关闭只影响显示——事件照常记录（Activity 表），
+ * 不因关闭而停写；不复活已移除的设置「界面」页。
+ */
+@Composable
+private fun ConversationSettings(state: DesktopAppState) {
+    SettingsSection("执行过程", "创作页每轮任务下挂「执行过程」块（阶段 / 活动摘要）。") {
+        SettingsRow("显示执行过程", "关闭只影响显示；记录照常写入，重开作品可回看") {
+            SettingsSwitch(state.showExecutionTrace) { state.updateShowExecutionTrace(it) }
+        }
     }
 }
 

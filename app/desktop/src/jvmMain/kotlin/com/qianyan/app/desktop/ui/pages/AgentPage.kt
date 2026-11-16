@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,12 +42,14 @@ import com.qianyan.app.desktop.ui.ActionLevel
 import com.qianyan.app.desktop.ui.CreationMessage
 import com.qianyan.app.desktop.ui.CreationMessageRole
 import com.qianyan.app.desktop.ui.DesktopAppState
+import com.qianyan.app.desktop.ui.ExecutionTraceRow
 import com.qianyan.app.desktop.ui.HLine
 import com.qianyan.app.desktop.ui.Workspace
 import com.qianyan.app.desktop.ui.convergenceOutcomeLabel
 import com.qianyan.app.desktop.ui.importTxtFromPicker
 import com.qianyan.app.desktop.ui.consumeClicks
 import com.qianyan.app.desktop.ui.shortcutLabel
+import com.qianyan.app.desktop.ui.theme.QianyanCodeStyle
 import com.qianyan.app.desktop.ui.theme.QianyanShapes
 import com.qianyan.app.desktop.ui.theme.QianyanTheme
 import com.qianyan.app.desktop.ui.workspace.TaskComposer
@@ -157,6 +160,10 @@ fun AgentPage(state: DesktopAppState) {
                 ) {
                     messages.forEach { message -> MessageBlock(message) }
                     AgentResultCard(state)
+                    // DSH-08B：最近一轮执行过程（只读既有 Activity / ToolCallLog；开关控制显示）。
+                    if (state.showExecutionTrace && state.lastExecutionTrace.isNotEmpty()) {
+                        ExecutionTracePanel(state)
+                    }
                     Spacer(Modifier.height(12.dp))
                 }
             }
@@ -482,6 +489,77 @@ fun CreateNovelDialog(state: DesktopAppState, onClose: () -> Unit) {
                             val novelId = state.container.novels.createOriginal(title = name)
                             state.container.projects.openProject(novelId)
                             state.container.novels.getNovel(novelId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---------------- 执行过程面板（DSH-08B） ---------------- */
+
+/** 状态图标：COMPLETED ✓ / FAILED ✗ / RUNNING ⏳ / CANCELLED ⏸ / 其余 —。 */
+private fun statusIconOf(status: String): String = when (status) {
+    "COMPLETED" -> "✓"
+    "FAILED" -> "✗"
+    "RUNNING" -> "⏳"
+    "CANCELLED" -> "⏸"
+    else -> "—"
+}
+
+/**
+ * 最近一轮 run 的执行过程（折叠可回看）：数据来自既有 Activity 表（重启不丢），
+ * 只读展示，不进对话记忆正文、不进事实源；不显示 system prompt / 完整上下文 / 密钥。
+ */
+@Composable
+private fun ExecutionTracePanel(state: com.qianyan.app.desktop.ui.DesktopAppState) {
+    val palette = QianyanTheme.palette
+    var expanded by remember(state.lastTraceSessionId) { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)
+            .background(palette.soft, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "执行过程 · 共 ${state.lastExecutionTrace.size} 步",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text,
+                modifier = Modifier.weight(1f),
+            )
+            Text(if (expanded) "收起" else "展开", style = MaterialTheme.typography.labelSmall, color = palette.accent)
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            state.lastExecutionTrace.forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(
+                        statusIconOf(row.status),
+                        style = QianyanCodeStyle,
+                        color = when (row.status) {
+                            "COMPLETED" -> palette.add
+                            "FAILED" -> palette.del
+                            else -> palette.text3
+                        },
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            "${row.kind} · ${row.summary}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.text2,
+                        )
+                        row.error?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = palette.del)
+                        }
+                        row.toolCalls.forEach { tool ->
+                            Text("↳ $tool", style = MaterialTheme.typography.labelSmall, color = palette.text3)
                         }
                     }
                 }

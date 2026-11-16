@@ -63,6 +63,7 @@ import com.qianyan.provider.ProviderType
 import com.qianyan.app.desktop.ui.settings.SETTINGS_PROVIDER_SECTION
 import com.qianyan.provider.ReasoningEffort
 import com.qianyan.model.core.Novel
+import com.qianyan.model.AgentSessionId
 import com.qianyan.model.NovelId
 import com.qianyan.model.workspace.WorkspaceSelection
 import kotlinx.datetime.toLocalDateTime
@@ -261,6 +262,53 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
             ?: QianyanThemeMode.SYSTEM,
     )
         private set
+
+    /** DSH-08B：创作页执行过程面板开关（默认开；持久化到本机，重启后恢复）。 */
+    var showExecutionTrace by mutableStateOf(graph.readShowExecutionTrace())
+        private set
+
+    /** DSH-08B：开关唯一写入口（更新即时状态 + 尝试落盘；失败不影响即时显示）。 */
+    fun updateShowExecutionTrace(value: Boolean) {
+        showExecutionTrace = value
+        graph.writeShowExecutionTrace(value)
+    }
+
+    /** DSH-08B：最近一轮 run 的执行过程行（来自既有 Activity 表；重启后重载仍可回看）。 */
+    var lastTraceSessionId by mutableStateOf<String?>(null)
+    var lastExecutionTrace by mutableStateOf<List<ExecutionTraceRow>>(emptyList())
+
+    /** DSH-08B：按会话从 Application 层加载执行过程（只读既有 Activity / ToolCallLog）。 */
+    fun loadExecutionTrace(sessionId: String?) {
+        lastTraceSessionId = sessionId
+        if (sessionId == null) {
+            lastExecutionTrace = emptyList()
+            return
+        }
+        scope.launch {
+            val rows = load { container ->
+                val acts = container.activities.listBySession(AgentSessionId(sessionId))
+                val toolsByActivity = container.toolCallLogs
+                    .listBySession(AgentSessionId(sessionId))
+                    .groupBy { it.activityId.value }
+                acts.map { activity ->
+                    ExecutionTraceRow(
+                        activityId = activity.activityId.value,
+                        kind = activity.kind,
+                        status = activity.status.name,
+                        summary = truncateTraceSummary(activity.summary ?: ""),
+                        error = activity.error?.let(::truncateTraceSummary),
+                        toolCalls = (toolsByActivity[activity.activityId.value] ?: emptyList()).map { call ->
+                            buildString {
+                                append(call.toolName.value)
+                                call.outputSummary?.let { append(" · ").append(it) }
+                            }
+                        },
+                    )
+                }
+            }
+            lastExecutionTrace = rows
+        }
+    }
 
     /** 主题切换的唯一写入口：先更新即时外观，再尝试落盘。 */
     fun updateThemeMode(mode: QianyanThemeMode) {
@@ -483,6 +531,7 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
                 val result = withContext(Dispatchers.IO) { container.novelAgent.run(request, cancellation) }
                 lastAgentRequest = result.sessionId?.let { request.copy(sessionId = it) } ?: request
                 lastAgentResult = result
+                loadExecutionTrace(result.sessionId?.value)
                 appendAssistantMessage(result)
                 toast(agentTaskToast(result))
             } catch (e: Exception) {
@@ -824,6 +873,20 @@ fun openNovel(state: DesktopAppState, novelId: NovelId) {
 }
 
 /** O-05（A-35 d1）· TXT 导入成功文案（纯函数）：重复导入必须说明"已打开现有作品"，不得声称新生成章节。 */
+/** DSH-08B · 执行过程面板一行（来自既有 Activity 表 + ToolCallLog 归组；纯显示数据）。 */
+data class ExecutionTraceRow(
+    val activityId: String,
+    val kind: String,
+    val status: String,
+    val summary: String,
+    val error: String?,
+    val toolCalls: List<String>,
+)
+
+/** 摘要截断（≤40 字，超出取 39 字 + …）——面板行宽有限，不泄露完整上下文。 */
+internal fun truncateTraceSummary(text: String): String =
+    if (text.length <= 40) text else text.take(39) + "…"
+
 internal fun txtImportSuccessMessage(
     fileName: String,
     isDuplicate: Boolean,
