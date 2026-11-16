@@ -1,0 +1,138 @@
+package com.qianyan.application.usecase.tool
+
+import com.qianyan.model.tool.ToolParameterSpec
+
+/** DSH-09 · 参数校验结果（ok=false 时 errors 非空，逐条可读）。 */
+data class DshToolValidation(val ok: Boolean, val errors: List<String>)
+
+/** 一次工具执行的返回结构。 */
+data class DshToolResult(val ok: Boolean, val summary: String, val content: String? = null)
+
+/**
+ * DSH-09 · 只读工具契约（名称 / 描述 / 参数 / 校验）。
+ *
+ * 禁写条款（硬约束，契约测试硬断言）：
+ *  - 全部 [readOnly] == true；
+ *  - [DshToolCatalog.writeToolNames] 为空；
+ *  - 名称不得以 save / commit / update / delete / apply / write 开头（大小写不敏感）。
+ * 铁律②：执行体走既有 application 读用例，Agent 不直读 World Model；
+ * DSH-10 接入前 execute 一律返回「未接入」——**不伪造数据**。
+ */
+data class DshToolSpec(
+    val name: String,
+    val description: String,
+    val params: List<ToolParameterSpec> = emptyList(),
+    val readOnly: Boolean = true,
+) {
+    init {
+        require(description.length <= 200) { "工具描述不得超过 200 字（实际 ${description.length}）" }
+    }
+
+    /** 参数校验（结构性；DSH-10 接入真实数据源后在此追加领域校验）。 */
+    fun validate(args: Map<String, String>): DshToolValidation = when (name) {
+        "query_worldview" -> validateRequired(args, "query")
+        "search_prose" -> validateSearchProse(args)
+        "query_foundation" -> validateFoundation(args)
+        "assemble_fields" -> validateAssembleFields(args)
+        else -> DshToolValidation(false, listOf("未知工具: $name"))
+    }
+
+    private fun validateRequired(args: Map<String, String>, key: String): DshToolValidation {
+        val errors = mutableListOf<String>()
+        if (args[key].isNullOrBlank()) errors += "参数 $key 不能为空"
+        return DshToolValidation(errors.isEmpty(), errors)
+    }
+
+    private fun validateSearchProse(args: Map<String, String>): DshToolValidation {
+        val errors = mutableListOf<String>()
+        if (args["query"].isNullOrBlank()) errors += "参数 query 不能为空"
+        args["limit"]?.takeIf { it.isNotBlank() }?.let { raw ->
+            val limit = raw.toIntOrNull()
+            when {
+                limit == null -> errors += "参数 limit 必须是整数"
+                limit < 1 || limit > 20 -> errors += "参数 limit 必须在 1..20（实际 $limit）"
+            }
+        }
+        return DshToolValidation(errors.isEmpty(), errors)
+    }
+
+    private fun validateFoundation(args: Map<String, String>): DshToolValidation {
+        val errors = mutableListOf<String>()
+        args["kind"]?.takeIf { it.isNotBlank() }?.let { kind ->
+            if (kind !in KINDS) errors += "参数 kind 只能是 ${KINDS.joinToString("/")}（实际 $kind）"
+        }
+        return DshToolValidation(errors.isEmpty(), errors)
+    }
+
+    private fun validateAssembleFields(args: Map<String, String>): DshToolValidation {
+        val errors = mutableListOf<String>()
+        val fields = args["fields"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (fields.isEmpty()) errors += "参数 fields 不能为空（逗号分隔字段名）"
+        return DshToolValidation(errors.isEmpty(), errors)
+    }
+
+    private companion object {
+        val KINDS = setOf("人物", "设定", "大纲")
+    }
+}
+
+/**
+ * DSH-09 · 只读工具目录（初版四件；D-B 裁决 2026-11-17 冻结）。
+ *
+ * 禁写条款：[writeToolNames] 恒为空；新增工具必须 readOnly 且过黑名单检查
+ * （[isNameAllowed]），契约测试硬断言。
+ */
+object DshToolCatalog {
+
+    /** 名称黑名单前缀（大小写不敏感）。 */
+    val FORBIDDEN_PREFIXES: List<String> = listOf("save", "commit", "update", "delete", "apply", "write")
+
+    val specs: List<DshToolSpec> = listOf(
+        DshToolSpec(
+            name = "query_worldview",
+            description = "查询本作品世界观：按关键词命中人物 / 设定 / 伏笔状态，返回条目摘要列表（命中数 + 名称）。",
+            params = listOf(ToolParameterSpec("query", "关键词", true)),
+        ),
+        DshToolSpec(
+            name = "search_prose",
+            description = "检索前文：按关键词检索已确认正文片段，返回章节号 + 片段（limit 默认 5，上限 20）。",
+            params = listOf(
+                ToolParameterSpec("query", "关键词", true),
+                ToolParameterSpec("limit", "返回条数（1..20，默认 5）", false),
+            ),
+        ),
+        DshToolSpec(
+            name = "query_foundation",
+            description = "查询故事基础条目摘要：kind 可选（人物 / 设定 / 大纲），缺省返回全部类别摘要。",
+            params = listOf(ToolParameterSpec("kind", "类别（人物/设定/大纲）", false)),
+        ),
+        DshToolSpec(
+            name = "assemble_fields",
+            description = "按字段名取设定并拼接上下文片段（≤2000 字），供写作前按需组装设定。",
+            params = listOf(ToolParameterSpec("fields", "逗号分隔字段名", true)),
+        ),
+    )
+
+    /** 禁写条款：写工具名集合恒为空。 */
+    val writeToolNames: Set<String> = emptySet()
+
+    /** 名称黑名单检查：不得以禁用前缀开头（大小写不敏感）。 */
+    fun isNameAllowed(name: String): Boolean =
+        FORBIDDEN_PREFIXES.none { name.lowercase().startsWith(it) }
+
+    fun findBy(name: String): DshToolSpec? = specs.firstOrNull { it.name == name }
+
+    /**
+     * 执行骨架：**DSH-10 前一律返回「未接入」**——不伪造数据。
+     * 参数校验仍先执行（校验失败返回 ok=false + 错误列表）。
+     */
+    fun execute(name: String, args: Map<String, String>): DshToolResult {
+        val spec = findBy(name)
+            ?: return DshToolResult(false, "未知工具: $name")
+        val validation = spec.validate(args)
+        if (!validation.ok) {
+            return DshToolResult(false, "参数校验失败：${validation.errors.joinToString("; ")}")
+        }
+        return DshToolResult(false, "工具 $name 尚未接入真实数据源（DSH-10）")
+    }
+}
