@@ -80,6 +80,13 @@ data class WriterUiState(
      * 成功或停在人工门时一律清空（不残留上次失败）。
      */
     val failure: String? = null,
+    /**
+     * DSH-07R：流式增量显示缓冲（只用于候选区预览，**不是**正文）。
+     *
+     * null = 当前无流式输出；生成中逐段累积；正常结束后清空（候选改由 pendingProposal 投影）；
+     * 断流时保留已收文本，供失败条说明「已保留 N 字」。
+     */
+    val streamingPreview: String? = null,
     /** 失败来源动作；「重试」据此重新触发同一动作。 */
     val failureAction: WriterFailureAction? = null,
     val isLoaded: Boolean = false,

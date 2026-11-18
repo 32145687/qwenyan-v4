@@ -155,19 +155,33 @@ class WriterFacade(
      * AI 继续写：驱动既有章节 Workflow 前进（PLANNING → WRITING → …），返回进度投影。
      * 尚无 Workflow 时先创建骨架（与既有 ChapterWorkflowGateway 语义一致），不由 UI 决定步骤。
      */
-    override fun continueWriting(novelId: NovelId, variantId: VariantId?, chapterId: ChapterId): ChapterWorkflowProgress {
-        // P2/FD-1：只有**本次推进真正新产生**的 Draft 才打受控 Markdown 标记。
-        // 先记录推进前的 Draft 身份，避免把章节上已有的 legacy Draft（format=null）当成"新 AI Draft"回溯迁移
-        // ——例如章节 Workflow 已 COMPLETED、本次 advance 不产生新 Draft 的情况。
-        val draftBefore = drafts.latestDraft(chapterId)?.draftId
-        if (workflow.getChapterProgress(chapterId).phase == ChapterPhase.NOT_STARTED) {
-            workflow.startChapter(novelId, variantId, chapterId)
+    override fun continueWriting(novelId: NovelId, variantId: VariantId?, chapterId: ChapterId): ChapterWorkflowProgress =
+        continueWriting(novelId, variantId, chapterId, onDelta = null)
+
+    /**
+     * DSH-07R：带增量回调的继续写。增量只经 [WriterDeltaSink] 传给显示层，
+     * 不改变 Workflow / 候选 / 人工门语义；进入 [novelId] 与进行中任务无关。
+     */
+    override fun continueWriting(
+        novelId: NovelId,
+        variantId: VariantId?,
+        chapterId: ChapterId,
+        onDelta: ((String) -> Unit)?,
+    ): ChapterWorkflowProgress {
+        return WriterDeltaSink.withSink(onDelta) {
+            // P2/FD-1：只有**本次推进真正新产生**的 Draft 才打受控 Markdown 标记。
+            // 先记录推进前的 Draft 身份，避免把章节上已有的 legacy Draft（format=null）当成"新 AI Draft"回溯迁移
+            // ——例如章节 Workflow 已 COMPLETED、本次 advance 不产生新 Draft 的情况。
+            val draftBefore = drafts.latestDraft(chapterId)?.draftId
+            if (workflow.getChapterProgress(chapterId).phase == ChapterPhase.NOT_STARTED) {
+                workflow.startChapter(novelId, variantId, chapterId)
+            }
+            val progress = workflow.advance(chapterId)
+            drafts.latestDraft(chapterId)
+                ?.takeIf { it.draftId != draftBefore }
+                ?.let { drafts.stampControlledMarkdown(it) }
+            progress
         }
-        val progress = workflow.advance(chapterId)
-        drafts.latestDraft(chapterId)
-            ?.takeIf { it.draftId != draftBefore }
-            ?.let { drafts.stampControlledMarkdown(it) }
-        return progress
     }
 
     /** 拒绝当前待决 Gate（薄委托既有章节 Workflow reject；Canonical 不变）。 */
@@ -341,6 +355,18 @@ interface WriterGateway {
     /** 空章节首稿：章节尚无 Draft 时由作者手写正文建立首稿并写 Canonical（O-84）。 */
     fun saveFirstDraft(chapterId: ChapterId, content: String): Draft
     fun continueWriting(novelId: NovelId, variantId: VariantId?, chapterId: ChapterId): ChapterWorkflowProgress
+    /**
+     * DSH-07R：带增量回调的继续写（显示缓冲）。
+     *
+     * 默认实现忽略回调、委托三参版本——既有替身零改动即兼容；
+     * 生产实现 [WriterFacade] 覆盖它并把增量透传给 Writing 执行链。
+     */
+    fun continueWriting(
+        novelId: NovelId,
+        variantId: VariantId?,
+        chapterId: ChapterId,
+        onDelta: ((String) -> Unit)?,
+    ): ChapterWorkflowProgress = continueWriting(novelId, variantId, chapterId)
     /** AI 改写 ⇒ WorkingDraft + Human Gate（批准前不产生 Draft / Canonical）。 */
     fun rewrite(novelId: NovelId, variantId: VariantId?, chapterId: ChapterId): ChapterWorkflowProgress
     /** 拒绝当前待决 Gate（幂等；委托既有章节 Workflow 生产入口）。 */

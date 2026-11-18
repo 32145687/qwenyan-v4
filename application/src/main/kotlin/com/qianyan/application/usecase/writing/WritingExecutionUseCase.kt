@@ -84,6 +84,11 @@ class WritingExecutionUseCase(
         plan: ChapterPlan,
         decisionPolicies: List<DecisionPolicy> = emptyList(),
         continuationReference: ContinuationReference? = null,
+        /**
+         * DSH-07R：流式增量显示回调（默认 null = 不流式，既有行为逐字不变）。
+         * 只用于 UI 显示缓冲，不写正文 / Canonical / WorkingDraft。
+         */
+        onDelta: ((String) -> Unit)? = null,
     ): WorkingDraft {
         // O-76（A-26）：start 提前到全部前置校验之前——校验失败也能以 RUNNING→FAILED 记录原因
         // （状态机禁止 PENDING→FAILED，且 cancel 无 error 参数会丢失失败原因）。
@@ -121,7 +126,14 @@ class WritingExecutionUseCase(
             // DSH-02：对话只作为一次性 prompt 段落（不写 MemoryEntry / CandidateFact / Canonical）。
             val conversation = conversationSection(plan.novelId, request.rawText)
             // writer 产出仍是内存 Draft 值（正文来源），**不落 DraftRepository**（P1-02c+d）。
-            val produced = writer.write(context, plan, decisionPolicies, conversation)
+            // DSH-07R：本次调用显式回调优先；否则读取 WriterFacade 在调用线程上安装的显示通道。
+            val produced = writer.write(
+                context,
+                plan,
+                decisionPolicies,
+                conversation,
+                onDelta ?: WriterDeltaSink.current(),
+            )
             // T-O37-A：AI 产出先应用词库替换规则（确定性、无 LLM），命中随候选进入人工门。
             val applied = VocabularyRuleEngine.apply(
                 produced.content,

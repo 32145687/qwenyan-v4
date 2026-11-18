@@ -251,8 +251,12 @@ class WriterController(
      * 每次调用推进 Workflow 的**一步**（既有 WriterGateway.continueWriting 语义，UI 不改写）；
      * 完成后以 durable Workflow 阶段投影 + 最新 Draft 覆盖 UI 状态。
      */
-    fun continueWriting() = generate(WriterTaskStatus.PLANNING, WriterFailureAction.CONTINUE_WRITING) {
-        gateway.continueWriting(novelId, variantId, chapterId)
+    fun continueWriting() = generate(
+        WriterTaskStatus.PLANNING,
+        WriterFailureAction.CONTINUE_WRITING,
+        stream = true,
+    ) { onDelta ->
+        gateway.continueWriting(novelId, variantId, chapterId, onDelta)
     }
 
     /** AI 改写：复用既有 Critique → Revision（新 draftId、status=REVISED，原稿不破坏）。 */
@@ -383,19 +387,40 @@ class WriterController(
         }
     }
 
-    /** 执行一次 AI 操作：先置过程态（UI 本地提示，非业务状态机），完成后以真实投影覆盖。 */
-    private fun generate(transient: WriterTaskStatus, action: WriterFailureAction, block: () -> ChapterWorkflowProgress) {
+    /**
+     * 执行一次 AI 操作：先置过程态（UI 本地提示，非业务状态机），完成后以真实投影覆盖。
+     *
+     * DSH-07R：[stream] = true 时把增量收集进 [WriterUiState.streamingPreview]（只显示）；
+     * 正常结束清空，断流保留已收文本并在失败条写明「已保留 N 字」。正文缓冲不被增量改写。
+     */
+    private fun generate(
+        transient: WriterTaskStatus,
+        action: WriterFailureAction,
+        stream: Boolean = false,
+        block: (((String) -> Unit)?) -> ChapterWorkflowProgress,
+    ) {
         // 同一双击的第二击可能落在刚切换出的「继续写 / 让 Qianyan 修改」上：
         // 决议防抖窗口内直接忽略，不触达 gateway / 不 advance。
         if (decisionCooldownActive()) return
         if (_uiState.value.decisionLocked) updateState { it.copy(decisionLocked = false) }
         if (!_uiState.value.canGenerate) return
-        updateState { it.copy(isGenerating = true, error = null, taskStatus = transient) }
+        val streamed = StringBuilder()
+        val onDelta: ((String) -> Unit)? = if (stream) {
+            { delta ->
+                streamed.append(delta)
+                updateState { it.copy(streamingPreview = streamed.toString()) }
+            }
+        } else {
+            null
+        }
+        updateState {
+            it.copy(isGenerating = true, error = null, taskStatus = transient, streamingPreview = null)
+        }
         scope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     // T-O82b-F：用**本次动作返回的进度**作为权威终态（FAILED 时 chapter 反查会得到 blank）。
-                    val progress = block()
+                    val progress = block(onDelta)
                     readContext(progress)
                 }
             }
@@ -406,18 +431,23 @@ class WriterController(
                             dirty = false,
                             failure = if (loaded.failed) loaded.failureMessage ?: WORKFLOW_FAILED_SUMMARY else null,
                             failureAction = action.takeIf { loaded.failed },
+                            // 正常收尾：清空预览（候选由 pendingProposal 投影）；工作流失败则保留已收文本。
+                            streamingPreview = if (loaded.failed) streamed.toString().takeIf { it.isNotEmpty() } else null,
                         )
                     }
                 }
                 .onFailure { e ->
                     // T-O82-F：失败原因必须留在正文页（不只是转瞬即逝的 error 行），并允许「重试」。
                     val text = messageFor(e)
+                    val kept = streamed.length
                     updateState {
                         it.copy(
                             isGenerating = false,
                             error = text,
-                            failure = failureSummary(text),
+                            failure = if (kept > 0) "生成中断，已保留 $kept 字" else failureSummary(text),
                             failureAction = action,
+                            // DSH-07R：断流保留已收文本（只显示），下一次生成开始时清空。
+                            streamingPreview = streamed.toString().takeIf { it.isNotEmpty() },
                         )
                     }
                 }

@@ -285,6 +285,12 @@ fun WritePage(state: DesktopAppState) {
                         )
                         Spacer(Modifier.height(26.dp))
 
+                        // DSH-07R：流式增量只显示在候选区（带光标）；正文编辑器绑定不变。
+                        ui.streamingPreview?.let { preview ->
+                            StreamingPreview(preview, prose)
+                            Spacer(Modifier.height(20.dp))
+                        }
+
                         val proposal = ui.pendingProposal
                         if (ui.waitingForUser && proposal != null) {
                             PendingProposalReview(proposal)
@@ -341,6 +347,31 @@ fun WritePage(state: DesktopAppState) {
                 controller?.rewrite()
             },
         )
+    }
+}
+
+/**
+ * DSH-07R：流式预览块（只显示，不提供编辑 / 保存入口）。
+ *
+ * 它不是正文、不是候选、不是 Canonical：编辑器仍绑定 `ui.draftContent`，
+ * 任务结束由既有候选 / 人工门决定正文变更。
+ */
+@Composable
+private fun StreamingPreview(text: String, style: TextStyle) {
+    val palette = QianyanTheme.palette
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(QianyanShapes.r3))
+            .background(palette.soft)
+            .padding(16.dp),
+    ) {
+        Text(
+            "AI 正在生成 · 仅预览，尚未写入正文",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.text3,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(text + "▍", style = style, color = palette.text)
     }
 }
 
