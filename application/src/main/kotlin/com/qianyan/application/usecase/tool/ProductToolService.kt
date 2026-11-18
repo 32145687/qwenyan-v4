@@ -62,7 +62,8 @@ class ProductToolService(
      *
      * 未注册工具返回 null —— 调用方（Agent 的 action 级 observed 校验）按 D8 fail-closed 处理。
      */
-    fun actionKindOf(toolName: ToolName): AgentActionKind? = byName[toolName]?.actionKind
+    fun actionKindOf(toolName: ToolName): AgentActionKind? =
+        byName[toolName]?.actionKind ?: DSH_ACTION_KINDS[toolName.value]
 
     /**
      * 执行一次 Product Tool 调用。
@@ -128,5 +129,20 @@ class ProductToolService(
         is ToolError.ToolNotFound -> "TOOL_NOT_FOUND"
         is ToolError.InvalidToolRequest -> "INVALID_INPUT"
         is ToolError.ToolExecutionFailed -> "INTERNAL_ERROR"
+    }
+
+    private companion object {
+        /**
+         * DSH-10B（O-112）：四件 DSH 只读工具的**动作类别声明**。
+         *
+         * 它们不在 Product Tool 注册表中（由 DSH Runtime 执行），但 Skill 契约与 ActionPolicy
+         * 需要知道其类别；这里只补类别映射，不改变 [find] / [invoke] 的注册语义。
+         */
+        val DSH_ACTION_KINDS: Map<String, AgentActionKind> = mapOf(
+            "query_worldview" to AgentActionKind.READ,
+            "query_foundation" to AgentActionKind.READ,
+            "search_prose" to AgentActionKind.SEARCH,
+            "assemble_fields" to AgentActionKind.READ,
+        )
     }
 }

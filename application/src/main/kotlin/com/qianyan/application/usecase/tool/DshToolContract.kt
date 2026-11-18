@@ -16,7 +16,8 @@ data class DshToolResult(val ok: Boolean, val summary: String, val content: Stri
  *  - [DshToolCatalog.writeToolNames] 为空；
  *  - 名称不得以 save / commit / update / delete / apply / write 开头（大小写不敏感）。
  * 铁律②：执行体走既有 application 读用例，Agent 不直读 World Model；
- * DSH-10 接入前 execute 一律返回「未接入」——**不伪造数据**。
+ * DSH-09R 起 `executeScoped(name, args, scope)` 走真实只读数据；无作用域的两参 `execute` 一律
+ * 返回「缺少作用域」——**不伪造数据**。
  */
 data class DshToolSpec(
     val name: String,
@@ -122,9 +123,38 @@ object DshToolCatalog {
 
     fun findBy(name: String): DshToolSpec? = specs.firstOrNull { it.name == name }
 
+    /** DSH-09R：读取器绑定（DSH-10 启动时装配；未绑定时 executeScoped 返回可读错误）。 */
+    @Volatile
+    private var boundReader: DshToolReader? = null
+
+    fun bind(reader: DshToolReader) {
+        boundReader = reader
+    }
+
+    fun unbind() {
+        boundReader = null
+    }
+
     /**
-     * 执行骨架：**DSH-10 前一律返回「未接入」**——不伪造数据。
-     * 参数校验仍先执行（校验失败返回 ok=false + 错误列表）。
+     * DSH-09R：带作用域的真实数据执行入口。
+     *
+     * @param reader 显式读取器（测试 / 多实例）；缺省使用 [bind] 的读取器。
+     */
+    fun executeScoped(
+        name: String,
+        args: Map<String, String>,
+        scope: DshToolScope,
+        reader: DshToolReader? = null,
+    ): DshToolResult {
+        val target = reader ?: boundReader
+            ?: return DshToolResult(false, "缺少执行器：请先 bind(DshToolReader) 或显式传入")
+        return target.execute(name, args, scope)
+    }
+
+    /**
+     * 无作用域执行：**保留**两参签名但不再伪造数据。
+     *
+     * 缺作用域 → `ok=false`（缺少作用域：未接入真实数据源，不返回任何内容）。
      */
     fun execute(name: String, args: Map<String, String>): DshToolResult {
         val spec = findBy(name)
@@ -133,6 +163,9 @@ object DshToolCatalog {
         if (!validation.ok) {
             return DshToolResult(false, "参数校验失败：${validation.errors.joinToString("; ")}")
         }
-        return DshToolResult(false, "工具 $name 尚未接入真实数据源（DSH-10）")
+        return DshToolResult(
+            false,
+            "缺少作用域：projectId / novelId 未提供，未接入真实数据源（不返回任何数据）",
+        )
     }
 }
