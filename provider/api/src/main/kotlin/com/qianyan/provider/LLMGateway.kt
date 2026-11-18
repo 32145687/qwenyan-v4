@@ -25,4 +25,14 @@ interface LLMGateway {
      */
     fun stream(request: ProviderRequest): Sequence<String> =
         sequence { yield(chat(request).message.content) }
+
+    /**
+     * DSH-07R · 流式补全 + usage 回填通道。
+     *
+     * 默认实现 = [stream]（不回调 usage）——非流式网关零改动兼容。
+     * 真实流式网关在末块包含 usage 时回调一次（缺少 usage 时不回调，由装配层按既有口径视作 0）；
+     * 增量语义与 [stream] 完全一致（顺序拼接等价于全文）。
+     */
+    fun streamWithUsage(request: ProviderRequest, onUsage: (Usage) -> Unit): Sequence<String> =
+        stream(request)
 }

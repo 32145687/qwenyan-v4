@@ -5,6 +5,7 @@ import com.qianyan.provider.ProviderAssembler
 import com.qianyan.provider.ProviderConfiguration
 import com.qianyan.provider.ProviderRequest
 import com.qianyan.provider.ProviderResponse
+import com.qianyan.provider.Usage
 import com.qianyan.provider.UsageSink
 
 /**
@@ -29,12 +30,34 @@ class UsageRecordingAssembler(
         return object : LLMGateway {
             override fun chat(request: ProviderRequest): ProviderResponse {
                 val response = gateway.chat(request)
-                val usage = response.usage
-                if (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0) {
-                    runCatching { sink.record(config.provider, recordedModel, usage) }
-                }
+                record(config, recordedModel, response.usage)
                 return response
             }
+
+            /**
+             * DSH-07R：流式记账。真实网关经 [LLMGateway.streamWithUsage] 在末块回传 usage；
+             * 缺失（或全零）按既有口径不记账。增量顺序原样透传。
+             */
+            override fun stream(request: ProviderRequest): Sequence<String> = sequence {
+                var usage: Usage? = null
+                gateway.streamWithUsage(request) { usage = it }.forEach { yield(it) }
+                usage?.let { record(config, recordedModel, it) }
+            }
+
+            override fun streamWithUsage(request: ProviderRequest, onUsage: (Usage) -> Unit): Sequence<String> =
+                sequence {
+                    gateway.streamWithUsage(request) { u ->
+                        record(config, recordedModel, u)
+                        onUsage(u)
+                    }.forEach { yield(it) }
+                }
+        }
+    }
+
+    /** 既有口径：全零 usage 视为厂商未上报，不计一次调用；sink 抛错被吞掉。 */
+    private fun record(config: ProviderConfiguration, modelId: String?, usage: Usage) {
+        if (usage.promptTokens > 0 || usage.completionTokens > 0 || usage.totalTokens > 0) {
+            runCatching { sink.record(config.provider, modelId, usage) }
         }
     }
 

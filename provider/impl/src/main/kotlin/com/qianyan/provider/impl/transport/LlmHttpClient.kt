@@ -20,7 +20,24 @@ fun interface LlmHttpClient {
      */
     fun getJson(url: String, headers: Map<String, String>): HttpResponse =
         throw UnsupportedOperationException("当前 HTTP transport 不支持 GET 请求")
+
+    /**
+     * DSH-07R：发送流式 JSON POST，返回**按行拉取**的响应（SSE）。
+     *
+     * 默认实现直接拒绝：只有具备流式能力的真实 transport 才覆盖它，既有 fake / SAM 实现零改动。
+     * 状态码在调用时即可判定；非 2xx 时 [StreamingHttpResponse.errorBody] 携带完整错误体，
+     * [StreamingHttpResponse.lines] 为空。IO / 超时异常原样上抛，由调用方映射。
+     */
+    fun postJsonStream(url: String, headers: Map<String, String>, body: String): StreamingHttpResponse =
+        throw UnsupportedOperationException("当前 HTTP transport 不支持流式请求")
 }
+
+/** 流式传输响应：状态码 + （非 2xx 时）错误体 + 行序列（惰性读取，读完自动关闭）。 */
+data class StreamingHttpResponse(
+    val statusCode: Int,
+    val errorBody: String?,
+    val lines: Sequence<String>,
+)
 
 /** 传输层响应（纯数据）。 */
 data class HttpResponse(

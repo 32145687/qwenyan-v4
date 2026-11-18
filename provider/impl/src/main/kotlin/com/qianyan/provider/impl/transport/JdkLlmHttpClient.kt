@@ -40,4 +40,34 @@ class JdkLlmHttpClient(
         val response = client.send(builder.build(), BodyHandlers.ofString())
         return HttpResponse(response.statusCode(), response.body())
     }
+
+    /**
+     * DSH-07R：SSE 流式 POST。JDK send() 在响应头到达后即返回；body 用 [BodyHandlers.ofInputStream]
+     * 惰性按行读取（UTF-8），序列耗尽时关闭 reader。非 2xx 直接读完整错误体，行序列为空。
+     */
+    override fun postJsonStream(url: String, headers: Map<String, String>, body: String): StreamingHttpResponse {
+        val builder = HttpRequest.newBuilder(URI.create(url))
+            .timeout(Duration.ofMillis(timeoutConfig.readMillis))
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        val response = client.send(builder.build(), BodyHandlers.ofInputStream())
+        if (response.statusCode() !in 200..299) {
+            val text = response.body().bufferedReader(Charsets.UTF_8).use { it.readText() }
+            return StreamingHttpResponse(response.statusCode(), text, emptySequence())
+        }
+        val reader = response.body().bufferedReader(Charsets.UTF_8)
+        val lines = sequence {
+            try {
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    yield(line)
+                }
+            } finally {
+                reader.close()
+            }
+        }
+        return StreamingHttpResponse(response.statusCode(), null, lines)
+    }
 }

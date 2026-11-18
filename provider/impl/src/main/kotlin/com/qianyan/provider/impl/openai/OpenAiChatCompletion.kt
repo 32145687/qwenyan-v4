@@ -10,6 +10,7 @@ import com.qianyan.provider.ReasoningEffort
 import com.qianyan.provider.Usage
 import com.qianyan.provider.impl.transport.HttpResponse
 import com.qianyan.provider.impl.transport.LlmHttpClient
+import com.qianyan.provider.impl.transport.SseParser
 import java.io.IOException
 import java.net.http.HttpTimeoutException
 import kotlinx.serialization.json.Json
@@ -57,31 +58,7 @@ internal object OpenAiChatCompletion {
         maxTokensParam: String,
         thinkingEncoding: ThinkingEncoding,
     ): ProviderResponse {
-        val body = buildJsonObject {
-            put("model", wireModel)
-            putJsonArray("messages") {
-                request.messages.forEach { m ->
-                    addJsonObject {
-                        put("role", m.role.wireValue())
-                        put("content", m.content)
-                    }
-                }
-            }
-            request.temperature?.let { put("temperature", it) }
-            request.maxTokens?.let { put(maxTokensParam, it) }
-            request.reasoningEffort?.let { effort ->
-                when (thinkingEncoding) {
-                    ThinkingEncoding.REASONING_EFFORT_FIELD ->
-                        put("reasoning_effort", effort.name.lowercase())
-
-                    ThinkingEncoding.THINKING_TYPE_FIELD ->
-                        putJsonObject("thinking") {
-                            put("type", if (effort == ReasoningEffort.NONE) "disabled" else "enabled")
-                        }
-                }
-            }
-            put("stream", false)
-        }
+        val body = buildBody(request, wireModel, maxTokensParam, thinkingEncoding, stream = false)
 
         val response = try {
             client.postJson(url, mapOf(authHeaderName to apiKey), body.toString())
@@ -96,6 +73,116 @@ internal object OpenAiChatCompletion {
 
         if (response.statusCode !in 200..299) throw mapHttpError(request, response)
         return parseResponse(request, response.body)
+    }
+
+    /**
+     * DSH-07R · 真流式补全：`stream:true` + SSE 逐行解析，逐增量返回
+     * `choices[0].delta.content`（空值跳过）；末块若含 `usage` 则回调 [onUsage] 一次。
+     *
+     * 请求体与非流式共享 [buildBody]（唯一差异：stream 开关 + `stream_options.include_usage`）。
+     * 传输/状态码错误映射与 [chat] 一致；已产出的增量不回滚（调用方保留已收内容）。
+     */
+    fun stream(
+        client: LlmHttpClient,
+        url: String,
+        authHeaderName: String,
+        apiKey: String,
+        request: ProviderRequest,
+        wireModel: String,
+        maxTokensParam: String,
+        thinkingEncoding: ThinkingEncoding,
+        onUsage: (Usage) -> Unit,
+    ): Sequence<String> {
+        val body = buildBody(request, wireModel, maxTokensParam, thinkingEncoding, stream = true)
+        return sequence {
+            val response = try {
+                client.postJsonStream(url, mapOf(authHeaderName to apiKey), body.toString())
+            } catch (e: HttpTimeoutException) {
+                throw ProviderException.Timeout("${request.model.label} 请求超时", e)
+            } catch (e: IOException) {
+                throw ProviderException.ProviderUnavailable("${request.model.label} 传输错误: ${e.message}", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw ProviderException.ProviderUnavailable("${request.model.label} 请求被中断", e)
+            }
+            if (response.statusCode !in 200..299) {
+                throw mapHttpError(request, HttpResponse(response.statusCode, response.errorBody ?: ""))
+            }
+
+            val parser = SseParser()
+            val payloads = sequence {
+                for (line in response.lines) {
+                    yieldAll(parser.feed(line + "\n"))
+                }
+                yieldAll(parser.finish())
+            }
+            for (payload in payloads) {
+                val chunk = parseStreamChunk(request, payload)
+                chunk.usage?.let(onUsage)
+                chunk.content?.let { yield(it) }
+            }
+        }
+    }
+
+    /** 流式请求体：与非流式共享字段；差异仅 stream 开关与末块 usage 请求。 */
+    private fun buildBody(
+        request: ProviderRequest,
+        wireModel: String,
+        maxTokensParam: String,
+        thinkingEncoding: ThinkingEncoding,
+        stream: Boolean,
+    ): JsonObject = buildJsonObject {
+        put("model", wireModel)
+        putJsonArray("messages") {
+            request.messages.forEach { m ->
+                addJsonObject {
+                    put("role", m.role.wireValue())
+                    put("content", m.content)
+                }
+            }
+        }
+        request.temperature?.let { put("temperature", it) }
+        request.maxTokens?.let { put(maxTokensParam, it) }
+        request.reasoningEffort?.let { effort ->
+            when (thinkingEncoding) {
+                ThinkingEncoding.REASONING_EFFORT_FIELD ->
+                    put("reasoning_effort", effort.name.lowercase())
+
+                ThinkingEncoding.THINKING_TYPE_FIELD ->
+                    putJsonObject("thinking") {
+                        put("type", if (effort == ReasoningEffort.NONE) "disabled" else "enabled")
+                    }
+            }
+        }
+        put("stream", stream)
+        if (stream) {
+            // OpenAI 兼容：末块（choices 为空）携带 usage；厂商不支持时忽略该字段。
+            putJsonObject("stream_options") { put("include_usage", true) }
+        }
+    }
+
+    /** 一条 SSE data 负载 → 增量内容 / usage（两者均可缺省）。 */
+    private data class StreamChunk(val content: String?, val usage: Usage?)
+
+    private fun parseStreamChunk(request: ProviderRequest, payload: String): StreamChunk {
+        val root = try {
+            Json.parseToJsonElement(payload) as? JsonObject
+        } catch (e: Exception) {
+            throw ProviderException.InvalidResponse("${request.model.label} 流式返回非法 JSON", e)
+        } ?: throw ProviderException.InvalidResponse("${request.model.label} 流式负载不是 JSON 对象")
+
+        val usage = (root["usage"] as? JsonObject)?.let { u ->
+            Usage(
+                promptTokens = u["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+                completionTokens = u["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+                totalTokens = u["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+                promptCacheHitTokens = u["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            )
+        }
+        val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+        val delta = choice?.get("delta") as? JsonObject
+        val content = (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+        return StreamChunk(content = content?.takeIf { it.isNotEmpty() }, usage = usage)
     }
 
     /** HTTP 错误映射：结构化状态码 + error.code，不用 message 子串。 */

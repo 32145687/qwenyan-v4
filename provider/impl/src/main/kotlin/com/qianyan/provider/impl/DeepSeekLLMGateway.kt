@@ -8,6 +8,7 @@ import com.qianyan.provider.ProviderException
 import com.qianyan.provider.ProviderRequest
 import com.qianyan.provider.ProviderResponse
 import com.qianyan.provider.ReasoningEffort
+import com.qianyan.provider.Usage
 import com.qianyan.provider.impl.openai.OpenAiChatCompletion
 import com.qianyan.provider.impl.openai.ThinkingEncoding
 import com.qianyan.provider.impl.transport.JdkLlmHttpClient
@@ -48,6 +49,26 @@ class DeepSeekLLMGateway(
             wireModel = wireModel,
             maxTokensParam = "max_tokens",
             thinkingEncoding = ThinkingEncoding.REASONING_EFFORT_FIELD,
+        )
+    }
+
+    /** DSH-07R：真流式（SSE）；口径与 [chat] 一致（思考强度合并 / 鉴权头 / max_tokens）。 */
+    override fun stream(request: ProviderRequest): Sequence<String> = streamWithUsage(request) { }
+
+    override fun streamWithUsage(request: ProviderRequest, onUsage: (Usage) -> Unit): Sequence<String> {
+        requireConfigured()
+        val merged = request.copy(reasoningEffort = request.reasoningEffort ?: reasoningEffort)
+        val bearerToken = "Bearer $apiKey"
+        return OpenAiChatCompletion.stream(
+            client = client,
+            url = "$baseUrl/chat/completions",
+            authHeaderName = "Authorization",
+            apiKey = bearerToken,
+            request = merged,
+            wireModel = wireModel,
+            maxTokensParam = "max_tokens",
+            thinkingEncoding = ThinkingEncoding.REASONING_EFFORT_FIELD,
+            onUsage = onUsage,
         )
     }
 

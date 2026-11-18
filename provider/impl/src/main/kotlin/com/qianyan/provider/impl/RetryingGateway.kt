@@ -7,6 +7,7 @@ import com.qianyan.provider.ProviderException
 import com.qianyan.provider.ProviderRequest
 import com.qianyan.provider.ProviderResponse
 import com.qianyan.provider.RetryConfig
+import com.qianyan.provider.Usage
 
 /**
  * 有界重试网关（L-2）。
@@ -46,6 +47,15 @@ class RetryingGateway(
             }
         }
     }
+
+    /**
+     * DSH-07R：流式**不做整段重试**——已向用户输出的增量无法撤回，重放会重复输出。
+     * 失败原样抛出，由调用方保留已收文本并走既有失败通道。
+     */
+    override fun stream(request: ProviderRequest): Sequence<String> = delegate.stream(request)
+
+    override fun streamWithUsage(request: ProviderRequest, onUsage: (Usage) -> Unit): Sequence<String> =
+        delegate.streamWithUsage(request, onUsage)
 
     private fun isRetryable(e: ProviderException): Boolean = when (e) {
         is ProviderException.Timeout,
