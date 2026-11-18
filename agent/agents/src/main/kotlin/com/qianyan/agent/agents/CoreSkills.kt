@@ -61,6 +61,12 @@ object CoreSkills {
     private const val TOOL_SEARCH_VOCABULARY = "search_vocabulary"
     private const val TOOL_GET_WORLD_CONTEXT = "get_world_context"
 
+    // DSH-10B · 四件只读工具（经 DSH Runtime 执行；动作类别 READ / SEARCH）。
+    private const val TOOL_QUERY_WORLDVIEW = "query_worldview"
+    private const val TOOL_QUERY_FOUNDATION = "query_foundation"
+    private const val TOOL_SEARCH_PROSE = "search_prose"
+    private const val TOOL_ASSEMBLE_FIELDS = "assemble_fields"
+
     private fun tool(name: String): ToolName = ToolName(name)
 
     /** 1 · Story Planning：从创作目标 / 用户意图形成结构化故事计划（复用既有 Planning 能力）。 */
@@ -111,6 +117,12 @@ object CoreSkills {
             tool(TOOL_GET_CHAPTER),
             tool(TOOL_GET_LATEST_DRAFT),
             tool(TOOL_SEARCH_VOCABULARY),
+            // DSH-10B：模型可按需查设定 / 查正文 / 拼装上下文（只读；经 DSH Runtime 多轮调用，
+            // 预算 6 次/20s；动作类别 READ/SEARCH 已在 expectedActions 声明）。
+            tool(TOOL_QUERY_WORLDVIEW),
+            tool(TOOL_QUERY_FOUNDATION),
+            tool(TOOL_SEARCH_PROSE),
+            tool(TOOL_ASSEMBLE_FIELDS),
         ),
         // 声明"未来 Working Draft 入口"的预期动作；I7 **不实现** Working Draft 执行。
         // O-112（A-33）：allowedTools 含 search_vocabulary(SEARCH) ⇒ expectedActions 必须声明 SEARCH。

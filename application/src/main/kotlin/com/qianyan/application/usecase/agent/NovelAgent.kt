@@ -21,6 +21,12 @@ import com.qianyan.application.usecase.session.AgentSessionUseCases
 import com.qianyan.application.usecase.tool.ProductToolNames
 import com.qianyan.application.usecase.tool.ProductToolService
 import com.qianyan.application.usecase.tool.DraftView
+import com.qianyan.application.usecase.tool.DshToolBridge
+import com.qianyan.application.usecase.dsh.DshRuntime
+import com.qianyan.application.usecase.dsh.DshToolLoop
+import com.qianyan.application.usecase.dsh.RuntimeEventKind
+import com.qianyan.application.usecase.dsh.RuntimeTask
+import com.qianyan.model.NovelId
 import com.qianyan.application.usecase.workflow.ChapterWorkflowGateway
 import com.qianyan.application.usecase.writing.WriterAgent
 import com.qianyan.application.usecase.writing.WriterUseCases
@@ -166,6 +172,12 @@ class NovelAgent internal constructor(
      */
     private val workflowGateway: ChapterWorkflowGateway? = null,
     errorMapper: ErrorMapper,
+    /**
+     * DSH-10B：按项目/作品提供已启用的 DSH 工具 Runtime。
+     *
+     * null = 未装配（不触发工具阶段，既有测试/调用零变化）；容器默认装配（DSH 默认启用）。
+     */
+    private val dshRuntimeProvider: ((ProjectId, NovelId) -> DshRuntime?)? = null,
 ) : UseCase(errorMapper) {
 
     /** Phase 6：Skill 契约字段的生产读取与执行前一致性校验。 */
@@ -972,7 +984,65 @@ class NovelAgent internal constructor(
         }
     }
 
-    /** 按 Skill 绑定执行（既有五 Agent + 既有只读 Product Tool；不写 Canonical）。 */
+    /**
+     * DSH-10B · 写作/规划真实路径的工具阶段。
+     *
+     * 触发条件（全部满足）：
+     *  1. 容器已装配 [DshRuntime]；
+     *  2. 当前 Skill 的 allowedTools 明确声明了 DSH 四件之一（A-25：空集不触发、不广播）；
+     *  3. 用户意图包含查证类关键词（避免对纯续写任务额外增加一次模型回合）。
+     *
+     * 行为：经 `dshRuntime.dispatch` 执行真实多轮工具循环（预算 6 次 / 60s），事件由 RuntimeEventMapper
+     * 落入既有 Activity / ToolCallLog（同会话，UI「执行过程」可见）；本次运行的**成功工具结果**（`TOOL_RESULT`
+     * 且 `ok=true`）被拼成有界 [RunState.referenceContext]（DSH-10C），供 Planner / Writer prompt 一次性参考；
+     * 不写正文 / Canonical / 对话记忆。空结果 / 失败 / 超预算 / 取消 → null，不影响既有写作流程。
+     */
+    private fun runDshToolPhase(
+        skill: Skill,
+        request: NovelAgentRequest,
+        project: Project,
+        state: RunState,
+    ) {
+        val provider = dshRuntimeProvider ?: return
+        val dshTools = skill.allowedTools.map { it.value }.filter { it in DshToolBridge.DSH_TOOL_NAMES }
+        if (dshTools.isEmpty()) return
+        if (DSH_LOOKUP_MARKERS.none { request.userIntent.contains(it) }) return
+
+        val runtime = runCatching { provider(project.projectId, project.novelId) }.getOrNull() ?: return
+        state.referenceContext = runCatching {
+            val task = RuntimeTask(
+                input = request.userIntent,
+                allowedTools = dshTools,
+                maxRounds = DshToolLoop.MAX_ROUNDS,
+                budgetMillis = DSH_TOOL_PHASE_BUDGET_MILLIS,
+            )
+            // 空串 = 不绑定 Workflow 引用 → 复用编排层当前 ACTIVE 会话（面板同会话可见）。
+            val handle = runtime.openSession(workflowRef = "").dispatch(task)
+            val lines = mutableListOf<String>()
+            for (event in handle.events()) {
+                if (state.cancellation?.isCancelled() == true) {
+                    handle.cancel()
+                    return@runCatching null
+                }
+                // 失败 / 超预算 / 取消：本轮查证作废（不把半截资料当依据）。
+                if (event.kind == RuntimeEventKind.FAILED || event.kind == RuntimeEventKind.CANCELLED) {
+                    return@runCatching null
+                }
+                if (event.kind == RuntimeEventKind.TOOL_RESULT && event.ok == true) {
+                    // 空结果不注入（ok=true 但 0 条）：不产生「查到了 0 条」这类空标题。
+                    if (event.resultCount == 0) continue
+                    val detail = event.detailSummary.trim()
+                    if (detail.isNotEmpty()) {
+                        lines += "- ${event.name}（${event.resultCount ?: 0} 条）：$detail"
+                    }
+                }
+            }
+            lines.joinToString("\n").takeIf { it.isNotEmpty() }
+        }.onFailure {
+            System.err.println("DSH-10C: 工具阶段降级（不注入查证资料）: ${it.message}")
+        }.getOrNull()
+    }
+
     private fun executeSkill(
         skill: Skill,
         request: NovelAgentRequest,
@@ -992,11 +1062,12 @@ class NovelAgent internal constructor(
                 "Skill ${skill.skillId.value} 契约与执行不一致: ${violations.joinToString("; ")}",
             )
         }
+        runDshToolPhase(skill, request, project, state)
         val outcome = when (skill.skillId) {
             CoreSkills.WRITING.skillId -> generateNewContent(skill, request, project, intent, activityId, requireContextPack(contextPack), state)
             CoreSkills.REWRITE_REVISION.skillId -> reviseExistingContent(skill, request, activityId, state, critiqueOverride)
             CoreSkills.STORY_PLANNING.skillId ->
-                planChapter(skill, request, project, intent, activityId, requireContextPack(contextPack))
+                planChapter(skill, request, project, intent, activityId, requireContextPack(contextPack), state)
             CoreSkills.ANALYSIS_CRITIQUE.skillId -> analyzeChapter(skill, request, activityId, state)
             CoreSkills.CHARACTER_CONSISTENCY.skillId ->
                 checkCharacterConsistency(skill, request, activityId, contextPack, state)
@@ -1142,13 +1213,19 @@ class NovelAgent internal constructor(
             continuation?.resolved,
         )
         // 既有 Planner → 既有 Writer（复用其 Prompt / Parser 语义）；plan.chapterId 绑定到焦点章节（纯数据，不落库、不建章）
-        val plan = planner.plan(context, emptyList(), activityId, skill.allowedTools).copy(
+        val plan = planner.plan(
+            context,
+            emptyList(),
+            activityId,
+            skill.allowedTools,
+            referenceContext = state.referenceContext,
+        ).copy(
             chapterId = chapter.chapterId,
             novelId = chapter.novelId,
             variantId = chapter.variantId,
             scope = chapter.scope,
         )
-        val draft = writer.write(context, plan)
+        val draft = writer.write(context, plan, emptyList(), referenceContext = state.referenceContext)
         return SkillOutcome.Draft(content = draft.content, baseDraftId = baseDraftId, chapterId = chapter.chapterId)
     }
 
@@ -1262,10 +1339,17 @@ class NovelAgent internal constructor(
         intent: NovelIntentAnalysis,
         activityId: ActivityId,
         contextPack: ContextPack,
+        state: RunState,
     ): SkillOutcome {
         val chapter = requireFocusChapter(request)
         val context = planningContexts.assemble(writingRequest(request, project, chapter, intent), contextPack)
-        val plan = planner.plan(context, emptyList(), activityId, skill.allowedTools)
+        val plan = planner.plan(
+            context,
+            emptyList(),
+            activityId,
+            skill.allowedTools,
+            referenceContext = state.referenceContext,
+        )
         return SkillOutcome.Plan(chapterId = chapter.chapterId, chapterPlanId = plan.chapterPlanId)
     }
 
@@ -1723,6 +1807,12 @@ class NovelAgent internal constructor(
 
         /** DSH-06：协作式取消令牌（null = 不可取消，行为与既有完全一致）。 */
         var cancellation: AgentRunCancellation? = null
+
+        /**
+         * DSH-10C：本轮工具查证资料（每行一条；null = 不注入）。
+         * 一次性 prompt 上下文：不写正文 / Canonical / 对话记忆。
+         */
+        var referenceContext: String? = null
     }
 
     /** 编排中止（内部信号；统一转成稳定 [NovelAgentFailure]，不向调用方抛业务异常）。 */
@@ -1756,6 +1846,13 @@ class NovelAgent internal constructor(
     }
 
     private companion object {
+
+        /** DSH-10B：用户意图包含以下关键词时才触发工具阶段（避免纯续写额外开销）。 */
+        private val DSH_LOOKUP_MARKERS: List<String> =
+            listOf("查", "设定", "世界观", "人物", "伏笔", "资料", "背景")
+
+        /** DSH-10B：单次工具阶段总时长预算。 */
+        private const val DSH_TOOL_PHASE_BUDGET_MILLIS: Long = 60_000L
 
         /** 工具业务失败稳定码前缀（I5 契约：`NOT_FOUND: ...`）。 */
         const val NOT_FOUND_CODE: String = "NOT_FOUND"

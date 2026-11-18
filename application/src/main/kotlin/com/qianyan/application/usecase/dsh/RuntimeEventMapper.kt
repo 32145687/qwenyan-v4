@@ -32,6 +32,9 @@ class RuntimeEventMapper(
     private val toolCallLogs: ToolCallLogRepository,
 ) {
 
+    /** O-118：最近一次尚未收尾的 TOOL_CALL（toolName → ToolCallId），用于把结果回写到同一行。 */
+    private var pendingToolCall: Pair<ToolCallId, String>? = null
+
     /** 映射一条事件；异常吞掉并打一行 stderr（不阻断运行）。 */
     fun map(sessionId: AgentSessionId, projectId: ProjectId, runId: String, seq: Int, event: RuntimeEvent, at: Instant) {
         runCatching {
@@ -53,7 +56,7 @@ class RuntimeEventMapper(
         val status = statusOf(event)
         val errorText = if (event.ok == false) event.detailSummary else null
 
-        if (event.kind == RuntimeEventKind.TOOL_CALL || event.kind == RuntimeEventKind.TOOL_RESULT) {
+        if (event.kind == RuntimeEventKind.TOOL_CALL) {
             val anchor = Activity(
                 activityId = ActivityId(rowKey),
                 sessionId = sessionId,
@@ -73,14 +76,61 @@ class RuntimeEventMapper(
                     sessionId = sessionId,
                     projectId = projectId,
                     toolName = ToolName(event.name),
-                    status = status,
+                    status = AgentLogStatus.RUNNING,
                     startedAt = at,
-                    completedAt = completedAtOf(status, at),
-                    inputSummary = if (event.kind == RuntimeEventKind.TOOL_CALL) event.detailSummary else null,
-                    outputSummary = outputSummaryOf(event),
-                    error = errorText,
+                    inputSummary = event.detailSummary,
                 ),
             )
+            pendingToolCall = ToolCallId(rowKey) to event.name
+            return
+        }
+
+        if (event.kind == RuntimeEventKind.TOOL_RESULT) {
+            // O-118（DSH-10B）：一次工具调用只保留 1 行 ToolCallLog——
+            // TOOL_CALL 建行（RUNNING），TOOL_RESULT 回写同一行（COMPLETED/FAILED），不再新建。
+            val anchor = Activity(
+                activityId = ActivityId(rowKey),
+                sessionId = sessionId,
+                projectId = projectId,
+                kind = event.kind.name,
+                status = status,
+                startedAt = at,
+                completedAt = completedAtOf(status, at),
+                summary = event.detailSummary,
+                error = errorText,
+            )
+            activities.save(anchor)
+            val pending = pendingToolCall
+                ?.takeIf { it.second == event.name }
+                ?.let { (id, _) -> toolCallLogs.get(id) }
+                ?.takeIf { it.status == AgentLogStatus.RUNNING }
+            if (pending != null) {
+                toolCallLogs.save(
+                    pending.copy(
+                        status = status,
+                        completedAt = completedAtOf(status, at),
+                        outputSummary = outputSummaryOf(event),
+                        error = errorText,
+                    ),
+                )
+                pendingToolCall = null
+            } else {
+                // 找不到 TOOL_CALL 行（如映射中途重启）：按失败观察补一行，仍保持「一次结果最多一行」。
+                toolCallLogs.save(
+                    ToolCallLog(
+                        toolCallId = ToolCallId(rowKey),
+                        activityId = anchor.activityId,
+                        sessionId = sessionId,
+                        projectId = projectId,
+                        toolName = ToolName(event.name),
+                        status = status,
+                        startedAt = at,
+                        completedAt = completedAtOf(status, at),
+                        outputSummary = outputSummaryOf(event),
+                        error = errorText,
+                    ),
+                )
+            }
             return
         }
 
@@ -110,7 +160,10 @@ class RuntimeEventMapper(
     private fun completedAtOf(status: AgentLogStatus, at: Instant): Instant? =
         if (status.isTerminal) at else null
 
-    /** 结果量并入输出摘要（ToolCallLog 无结果量列——并入口径在报告说明）。 */
-    private fun outputSummaryOf(event: RuntimeEvent): String? =
-        event.resultCount?.let { "${event.detailSummary}（$it 条）" } ?: event.detailSummary
+    /** 结果量 + 耗时并入输出摘要（ToolCallLog 无这两列——并入口径在报告说明）。 */
+    private fun outputSummaryOf(event: RuntimeEvent): String = buildString {
+        append(event.detailSummary)
+        event.resultCount?.let { append("（").append(it).append(" 条）") }
+        event.durationMillis?.let { append(" · ").append(it).append("ms") }
+    }
 }

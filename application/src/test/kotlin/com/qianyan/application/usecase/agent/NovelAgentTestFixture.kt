@@ -209,7 +209,11 @@ internal fun approvedCommitGate(
 }
 
 /** 用自定义 SkillRegistry 装配 NovelAgent（用于 disabled Skill / 无匹配 / allowedTools 边界测试）。 */
-internal fun novelAgentWithRegistry(f: NovelAgentFixture, registry: SkillRegistry): NovelAgent = NovelAgent(
+internal fun novelAgentWithRegistry(
+    f: NovelAgentFixture,
+    registry: SkillRegistry,
+    dshRuntimeProvider: ((ProjectId, NovelId) -> com.qianyan.application.usecase.dsh.DshRuntime?)? = null,
+): NovelAgent = NovelAgent(
     projects = f.app.projects,
     chapters = f.app.chapters,
     sessions = f.app.agentSessions,
@@ -233,6 +237,7 @@ internal fun novelAgentWithRegistry(f: NovelAgentFixture, registry: SkillRegistr
     canonicalRead = f.app.canonicalRead,
     reader = f.app.writerUseCases,
     errorMapper = f.app.errorMapper,
+    dshRuntimeProvider = dshRuntimeProvider,
 )
 
 internal fun countRows(handle: QianyanDbHandle, table: String): Long =

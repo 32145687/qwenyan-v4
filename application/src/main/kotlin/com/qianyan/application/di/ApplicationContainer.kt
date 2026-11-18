@@ -9,6 +9,15 @@ import com.qianyan.application.usecase.novel.NovelUseCases
 import com.qianyan.application.usecase.project.ProjectUseCases
 import com.qianyan.application.usecase.session.AgentSessionUseCases
 import com.qianyan.application.usecase.session.ConversationUseCases
+import com.qianyan.application.usecase.session.DshSessionStore
+import com.qianyan.application.usecase.dsh.DshRuntime
+import com.qianyan.application.usecase.dsh.DshToolCallingRuntime
+import com.qianyan.application.usecase.dsh.DshToolLoop
+import com.qianyan.application.usecase.dsh.RuntimeEventMapper
+import com.qianyan.application.usecase.tool.DshToolBridge
+import com.qianyan.application.usecase.tool.DshToolReader
+import com.qianyan.model.NovelId
+import com.qianyan.model.ProjectId
 import com.qianyan.application.usecase.log.ActivityUseCases
 import com.qianyan.application.usecase.log.ToolCallLogUseCases
 import com.qianyan.application.usecase.tool.AgentToolBridge
@@ -211,6 +220,8 @@ class ApplicationContainer(
     private val analysisGateway: LLMGateway,
     private val analysisModel: ModelProfile = ModelProfile.MOCK,
     private val txtPipeline: TxtPipeline = TxtPipeline(),
+    /** DSH-10B：DSH 真实工具 Runtime 开关（默认启用；关闭后 [dshRuntime] 返回 null，既有路径零注册）。 */
+    private val dshRuntimeEnabled: Boolean = true,
 ) {
 
     val errorMapper: ErrorMapper = ErrorMapper
@@ -281,6 +292,40 @@ class ApplicationContainer(
     /** Phase 2 · World Model 读侧用例（§11.5：Resolver → 读侧契约 → Tool / Context 消费；只读）。 */
     val worldModelRead: WorldModelReadUseCases
         get() = WorldModelReadUseCases(novels, storyWorldContextResolver, errorMapper)
+
+    /**
+     * DSH-10 · 按项目/作品装配真实工具调用 Runtime（Session → Activity → DshToolLoop → 事件映射）。
+     *
+     * 只做装配与只读暴露：不改变既有 UI / 写作 / 规划行为；关闭（默认）返回 null。
+     * 项目锚必须由调用方提供（Runtime 契约本身不含小说概念），因此这里是**工厂**而非固定属性。
+     * 工具集由运行时按 `RuntimeTask.allowedTools ∩ 四件白名单` 决定；空集不广播（A-25）。
+     */
+    fun dshRuntime(
+        projectId: ProjectId,
+        novelId: NovelId,
+        finishSession: Boolean = true,
+    ): DshRuntime? {
+        if (!dshRuntimeEnabled) return null
+        val reader = DshToolReader(
+            novels = novels,
+            projects = projects,
+            chapters = chapters,
+            writer = writerUseCases,
+            worldRead = worldModelRead,
+        )
+        return DshToolCallingRuntime(
+            store = DshSessionStore(agentSessionRepository),
+            activities = activities,
+            projectId = projectId,
+            novelId = novelId,
+            loopFactory = { scope ->
+                val registry = DshToolBridge(reader, scope).registry(DshToolBridge.DSH_TOOL_NAMES.toList())
+                DshToolLoop(analysisGateway, registry, analysisModel)
+            },
+            mapper = RuntimeEventMapper(activityRepository, toolCallLogRepository),
+            finishSession = finishSession,
+        )
+    }
 
     /**
      * I6 · Context Engine（任务级 Context 构建；Novel IDE 第 6 阶段）。
@@ -458,6 +503,8 @@ class ApplicationContainer(
         // A2：任务实际使用的 ContextPack 在同一容器内发布，供 Inspector 读取
         contextPackStore = contextPackStore,
         errorMapper = errorMapper,
+        // DSH-10B：工具阶段只收口自己的 Activity，不提前终态化编排层会话。
+        dshRuntimeProvider = { projectId, novelId -> dshRuntime(projectId, novelId, finishSession = false) },
     )
 
     /** D-35 · 显式收敛评审轮：仅对已 Commit 的 Artifact 启动一次只读 CharacterConsistency 第二轮。 */

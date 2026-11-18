@@ -94,6 +94,12 @@ class RuntimeEventMapperTest {
             RuntimeEvent(RuntimeEventKind.FAILED, "session", "模型超时", ok = false),
             at,
         )
+        // O-118：无结果的 CALL（孤立调用）仍为 RUNNING。
+        mapper.map(
+            sessionId, projectId, runId, 5,
+            RuntimeEvent(RuntimeEventKind.TOOL_CALL, "tool.search_vocabulary", "孤立工具调用"),
+            at,
+        )
 
         // 非工具事件 → Activity（kind = 事件名；ok → 状态；终态带 completed_at）
         val phaseStart = activityById(h, "dsh-$runId-0")!!
@@ -109,17 +115,18 @@ class RuntimeEventMapperTest {
         assertEquals(AgentLogStatus.FAILED, failed.status)
         assertEquals("模型超时", failed.error)
 
-        // 工具事件 → Activity 锚 + ToolCallLog
+        // 工具事件 → Activity 锚 + 单行 ToolCallLog（O-118：CALL 建行，RESULT 回写同一行）
         val callAnchor = activityById(h, "dsh-$runId-1")!!
         assertEquals("TOOL_CALL", callAnchor.kind)
         val call = toolLogById(h, "dsh-$runId-1")!!
         assertEquals("tool.list_chapters", call.toolName.value)
         assertEquals("第 1 轮工具调用", call.inputSummary)
-        assertEquals(AgentLogStatus.RUNNING, call.status, "CALL 无结果 → RUNNING")
+        assertEquals(AgentLogStatus.COMPLETED, call.status, "CALL 由同一次 RESULT 收尾")
+        assertEquals("第 1 轮工具返回（3 条）", call.outputSummary, "结果量并入同一行输出摘要")
+        assertEquals(null, toolLogById(h, "dsh-$runId-2"), "结果事件不得新建第二行")
 
-        val result = toolLogById(h, "dsh-$runId-2")!!
-        assertEquals("第 1 轮工具返回（3 条）", result.outputSummary, "结果量并入输出摘要")
-        assertEquals(AgentLogStatus.COMPLETED, result.status)
+        val orphan = toolLogById(h, "dsh-$runId-5")!!
+        assertEquals(AgentLogStatus.RUNNING, orphan.status, "CALL 无结果 → RUNNING")
         h.driver.close()
     }
 

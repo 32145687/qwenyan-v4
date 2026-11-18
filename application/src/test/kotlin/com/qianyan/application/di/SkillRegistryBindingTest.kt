@@ -95,7 +95,9 @@ class SkillRegistryBindingTest {
     fun `declared tools and context kinds are real existing capabilities`() {
         val handle = QianyanDbFactory.open(JdbcSqliteDriver.IN_MEMORY)
         val app = ApplicationContainer.fromDriver(handle.driver, MockLLMGateway())
-        val registeredTools = app.productTools.availableTools().map { it.toolName.value }.toSet()
+        val registeredTools = app.productTools.availableTools().map { it.toolName.value }.toSet() +
+            // DSH-10B：四件 DSH 只读工具由 DSH Runtime 执行（非 Product Tool），但仍是真实既有能力。
+            com.qianyan.application.usecase.tool.DshToolBridge.DSH_TOOL_NAMES
 
         CoreSkills.all().forEach { skill ->
             val id = skill.skillId.value
