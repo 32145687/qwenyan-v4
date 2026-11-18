@@ -11,6 +11,7 @@ import com.qianyan.application.error.ErrorMapper
 import com.qianyan.application.usecase.writing.planning.PlanningContext
 import com.qianyan.application.usecase.writing.planning.WRITER_CONTINUATION_MAX_CODE_POINTS
 import com.qianyan.application.usecase.writing.planning.continuationExcerpt
+import com.qianyan.application.usecase.writing.planning.referenceContextSection
 import com.qianyan.application.usecase.writing.planning.toPromptLine
 import com.qianyan.application.usecase.writing.planning.toPromptSection
 import com.qianyan.application.usecase.writing.planning.worldModelPromptSection
@@ -61,6 +62,8 @@ class WriterAgent(
      * @param conversation DSH-02：由 UseCase 层拼好的只读对话段落（null = 不注入，行为与既有完全一致）。
      * Agent 不持有 Repository，只消费已拼好的文本。
      * @param onDelta DSH-07：流式增量回调（null = 走 chat 单块，行为与既有完全一致）。
+     * @param referenceContext DSH-10C：本轮工具查证结果（每行一条；null / 空 = 不注入）。
+     * 位置在 conversation 之后、【本章规划】之前；总长由 [referenceContextSection] 有界化。
      */
     fun write(
         context: PlanningContext,
@@ -68,6 +71,7 @@ class WriterAgent(
         policies: List<DecisionPolicy>,
         conversation: String? = null,
         onDelta: ((String) -> Unit)? = null,
+        referenceContext: String? = null,
     ): Draft {
         val structure = DraftStructure(
             draftId = java.util.UUID.randomUUID().toString(),
@@ -80,7 +84,11 @@ class WriterAgent(
             now = Clock.System.now(),
         )
         return try {
-            val result = runtime.run(WRITER_AGENT, renderInput(context, plan, policies, conversation), onDelta)
+            val result = runtime.run(
+                WRITER_AGENT,
+                renderInput(context, plan, policies, conversation, referenceContext),
+                onDelta,
+            )
             val raw = result.answer
                 ?: throw WritingException.InvalidOutput("writer returned no answer")
             DraftParser.parse(raw, structure)
@@ -108,6 +116,7 @@ class WriterAgent(
         plan: ChapterPlan,
         policies: List<DecisionPolicy>,
         conversation: String? = null,
+        referenceContext: String? = null,
     ): String = buildString {
         appendLine("【创作请求】")
         appendLine("intent: ${context.request.intentType}")
@@ -152,6 +161,9 @@ class WriterAgent(
 
         // DSH-02：只读对话上下文（UseCase 层拼好；null 时不加任何行，既有行为逐字不变）
         conversation?.let { appendLine(it); appendLine() }
+
+        // DSH-10C：本轮工具查证资料（有界 + 固定标注来源性质；null / 空 → 不产生任何行）
+        referenceContextSection(referenceContext)?.let { appendLine(it); appendLine() }
 
         appendLine("【本章规划】")
         if (plan.chapterGoal.isNotBlank()) appendLine("chapterGoal: ${plan.chapterGoal}")

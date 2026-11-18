@@ -72,6 +72,11 @@ class PlannerAgent(
          * Agent 不持有 Repository，只消费已拼好的文本；位置在输出契约之前、correction 仍最末。
          */
         conversation: String? = null,
+        /**
+         * DSH-10C：本轮工具查证结果（每行一条；null / 空 = 不注入）。位置在【输出契约】之前、
+         * [correction] 之前（correction 仍最末）；总长由 [referenceContextSection] 有界化。
+         */
+        referenceContext: String? = null,
     ): ChapterPlan {
         val structure = ChapterPlanStructure(
             novelId = context.novelId,
@@ -84,7 +89,7 @@ class PlannerAgent(
         return try {
             val result = toolRuntime(activityId, allowedTools).run(
                 contract(activityId, allowedTools),
-                renderInput(context, policies, correction, conversation),
+                renderInput(context, policies, correction, conversation, referenceContext),
             )
             val raw = result.answer
                 ?: throw PlanningException.InvalidOutput("planner returned no answer")
@@ -113,6 +118,7 @@ class PlannerAgent(
         policies: List<DecisionPolicy>,
         correction: String? = null,
         conversation: String? = null,
+        referenceContext: String? = null,
     ): String = buildString {
         appendLine("【创作请求】")
         appendLine("intent: ${context.request.intentType}")
@@ -198,6 +204,9 @@ class PlannerAgent(
         // DSH-02：只读对话上下文（UseCase 层拼好；null 时不加任何行，既有行为逐字不变）
         conversation?.let { appendLine(it); appendLine() }
 
+        // DSH-10C：本轮工具查证资料（有界 + 固定标注来源性质；null / 空 → 不产生任何行）
+        referenceContextSection(referenceContext)?.let { appendLine(it); appendLine() }
+
         // O-73：输出契约（T-O73-D 实测：无契约时模型把 answer 当小说正文，解析必然失败）。
         // T-O73-F2：首版"作为 answer 的值"被 DeepSeek 字面执行成 {"answer": {…}}（对象），而运行时只接受字符串 answer，
         // 故明确二选一：顶层直接输出，或 answer 为规划 JSON 的转义字符串。
@@ -270,4 +279,32 @@ class PlannerAgent(
         val DEFAULT_ARC: com.qianyan.model.ArcId = com.qianyan.model.ArcId("default-arc")
         val DEFAULT_ACT: com.qianyan.model.ActId = com.qianyan.model.ActId("default-act")
     }
+}
+
+/** DSH-10C：工具查证资料的固定标注（来源性质：仅参考，不是正典）。 */
+internal const val REFERENCE_CONTEXT_TITLE: String = "【查证资料（仅参考，不是正典，不得据此改写设定）】"
+
+/** DSH-10C：注入段落总长上限（含标题）。 */
+internal const val REFERENCE_CONTEXT_MAX_CHARS: Int = 2000
+
+/**
+ * DSH-10C：把工具查证结果（每行一条）包装成**有界**的 prompt 段落。
+ *
+ *  - null / 空白 → null（不产生空标题）；
+ *  - 超出 [REFERENCE_CONTEXT_MAX_CHARS] → 按**整条**截断并注明剩余条数（绝不截断半条）。
+ */
+internal fun referenceContextSection(body: String?): String? {
+    val lines = body?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() } ?: return null
+    if (lines.isEmpty()) return null
+    fun compose(kept: Int): String {
+        val note = if (kept < lines.size) "\n（其余 ${lines.size - kept} 条已截断）" else ""
+        return (listOf(REFERENCE_CONTEXT_TITLE) + lines.take(kept)).joinToString("\n") + note
+    }
+    val full = compose(lines.size)
+    if (full.length <= REFERENCE_CONTEXT_MAX_CHARS) return full
+    for (kept in lines.size - 1 downTo 0) {
+        val truncated = compose(kept)
+        if (truncated.length <= REFERENCE_CONTEXT_MAX_CHARS) return truncated
+    }
+    return null
 }
