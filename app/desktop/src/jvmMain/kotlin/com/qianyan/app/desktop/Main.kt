@@ -322,6 +322,13 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
         state.gateRefreshKey++
     }
 
+    // BASE-2：启动时回收 lease 过期的后台任务调度条目（崩溃恢复；策略 = 续跑，幂等，重复启动回收 0）。
+    // 只调 application 启动恢复入口（TaskQueueUseCases.recoverOnStartup），判定逻辑在应用层；
+    // 在 IO 上跑 + runCatching，失败不阻断启动；不新增界面元素、不触发 UI 刷新（恢复只改调度层状态）。
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { state.container.taskQueue.recoverOnStartup() } }
+    }
+
     // Workspace：当前对象变化 / 数据变化时重读 Inspector（只读投影）
     LaunchedEffect(state.novel?.projectId, state.refreshKey, state.workspace.selection) {
         state.workspace.load()
