@@ -12,3 +12,5 @@ captures/
 *.aab
 *.jks
 *.keystore
+# Mimosa 插件扫描产物（本地，不入库；D-A 审计台账在仓库外）
+.mimosa/
