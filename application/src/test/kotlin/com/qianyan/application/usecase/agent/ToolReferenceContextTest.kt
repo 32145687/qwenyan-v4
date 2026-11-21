@@ -1,11 +1,10 @@
 package com.qianyan.application.usecase.agent
 
-import com.qianyan.application.usecase.dsh.DshRuntime
-import com.qianyan.application.usecase.dsh.RuntimeEvent
-import com.qianyan.application.usecase.dsh.RuntimeEventKind
-import com.qianyan.application.usecase.dsh.RuntimeHandle
-import com.qianyan.application.usecase.dsh.RuntimeSession
-import com.qianyan.application.usecase.dsh.RuntimeTask
+import com.qianyan.application.usecase.agentruntime.RuntimeEvent
+import com.qianyan.application.usecase.agentruntime.RuntimeEventKind
+import com.qianyan.application.usecase.agentruntime.ToolCallingRuntime
+import com.qianyan.application.usecase.agentruntime.ToolLoop
+import com.qianyan.application.usecase.tool.ReadOnlyToolScope
 import com.qianyan.model.novelagent.NovelAgentOutcome
 import com.qianyan.provider.ChatRole
 import com.qianyan.provider.LLMGateway
@@ -20,12 +19,12 @@ import kotlin.test.assertTrue
 /**
  * DSH-10C · NovelAgent 收集工具结果 → referenceContext → Writer prompt。
  *
- * 用脚本化 [DshRuntime]（事件流可控）验证：
+ * 用脚本化 [ToolLoop]（事件流可控，经真实 ToolCallingRuntime + 既有 AgentSession/Activity 落库）验证：
  *  - ok=true 的 TOOL_RESULT 被拼成有界段落（带工具名与结果量），进入 Writer prompt；
  *  - 空结果 / 工具失败 / Runtime 不可用 / 取消 → 不注入，任务照常继续；
  *  - 不产生空标题。
  */
-class DshToolReferenceContextTest {
+class ToolReferenceContextTest {
 
     private val title = "【查证资料（仅参考，不是正典，不得据此改写设定）】"
 
@@ -42,28 +41,32 @@ class DshToolReferenceContextTest {
         fun writerPrompt(): String? = prompts.lastOrNull { "StoryWriterAgent" in it.first }?.second
     }
 
-    /** 脚本化 Runtime：事件在迭代时按序产出（可注入"产出首事件前"的副作用，用于取消）。 */
-    private class FakeDshRuntime(
-        private val events: List<RuntimeEvent>,
+    /** 脚本化工具循环：事件在迭代时按序产出（可注入"产出首事件前"的副作用，用于取消）。 */
+    private class ScriptedToolLoop(
+        private val scripted: List<RuntimeEvent>,
         private val beforeFirstEvent: () -> Unit = {},
-    ) : DshRuntime {
-        var dispatched: RuntimeTask? = null
+    ) : ToolLoop(NoopGateway(), com.qianyan.agent.tool.ToolRegistry()) {
+        var dispatchedAllowedTools: List<String>? = null
 
-        override fun openSession(workflowRef: String): RuntimeSession = object : RuntimeSession {
-            override val sessionId: String = "fake-dsh-session"
-
-            override fun dispatch(task: RuntimeTask): RuntimeHandle {
-                dispatched = task
-                return object : RuntimeHandle {
-                    override fun events(): Sequence<RuntimeEvent> = sequence {
-                        beforeFirstEvent()
-                        events.forEach { yield(it) }
-                    }
-
-                    override fun cancel() = Unit
-                }
-            }
+        override fun events(
+            input: String,
+            allowedTools: List<String>,
+            maxRounds: Int,
+            budgetMillis: Long,
+            isCancelled: () -> Boolean,
+        ): Sequence<RuntimeEvent> = sequence {
+            dispatchedAllowedTools = allowedTools
+            beforeFirstEvent()
+            scripted.forEach { yield(it) }
         }
+    }
+
+    private class NoopGateway : com.qianyan.provider.LLMGateway {
+        override fun chat(request: ProviderRequest): ProviderResponse =
+            ProviderResponse(
+                message = com.qianyan.provider.ChatMessage(ChatRole.ASSISTANT, "{\"answer\":\"不应到达\"}"),
+                usage = com.qianyan.provider.Usage(0, 0, 0),
+            )
     }
 
     private fun result(name: String, detail: String, count: Int?, ok: Boolean = true): RuntimeEvent =
@@ -72,20 +75,36 @@ class DshToolReferenceContextTest {
     private fun referenceSection(prompt: String): String =
         prompt.substring(prompt.indexOf(title), prompt.indexOf("【本章规划】"))
 
+    private fun scriptedRuntime(
+        f: NovelAgentFixture,
+        w: NovelWorld,
+        loop: ScriptedToolLoop,
+    ): ToolCallingRuntime = ToolCallingRuntime(
+        store = com.qianyan.application.usecase.session.AgentSessionStore(
+            com.qianyan.storage.repository.SqliteAgentSessionRepository(f.handle.db),
+        ),
+        activities = f.app.activities,
+        projectId = w.projectId,
+        novelId = w.novelId,
+        loopFactory = { _: ReadOnlyToolScope -> loop },
+        finishSession = false,
+    )
+
     /* 3 条工具结果 → 段落含 3 条、带工具名与结果量、总长 ≤2000，进入 Writer prompt */
     @Test
     fun `tool results become bounded reference context in writer prompt`() {
         val gateway = RecordingGateway(routingGateway())
         val f = novelAgentFixture(gateway)
-        val runtime = FakeDshRuntime(
+        val loop = ScriptedToolLoop(
             listOf(
                 result("query_worldview", "林昭是北境剑修", 3),
                 result("query_foundation", "低魔世界，宗门林立", 2),
                 result("search_prose", "第一章出现青铜灯", 5),
             ),
         )
-        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, dshRuntimeProvider = { _, _ -> runtime })
         val w = seedNovelWorld(f)
+        val runtime = scriptedRuntime(f, w, loop)
+        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, toolRuntimeProvider = { _, _ -> runtime })
 
         val result = agent.run(request(w, "查设定后继续写第一章"))
 
@@ -98,8 +117,8 @@ class DshToolReferenceContextTest {
         assertEquals(3, section.lines().count { it.startsWith("- ") }, "三条结果各占一行")
         assertTrue(section.length <= 2000, "注入段落必须 ≤2000 字（实际 ${section.length}）")
         assertTrue(
-            runtime.dispatched?.allowedTools?.contains("query_worldview") == true,
-            "工具阶段必须携带四件 DSH 工具授权",
+            loop.dispatchedAllowedTools?.contains("query_worldview") == true,
+            "工具阶段必须携带四件只读工具授权",
         )
         assertEquals(
             NovelAgentOutcome.CANDIDATE_UNBRIDGED,
@@ -114,14 +133,15 @@ class DshToolReferenceContextTest {
     fun `empty tool results do not inject a section and task continues`() {
         val gateway = RecordingGateway(routingGateway())
         val f = novelAgentFixture(gateway)
-        val runtime = FakeDshRuntime(
+        val loop = ScriptedToolLoop(
             listOf(
                 result("query_worldview", "未找到匹配的世界观条目", 0, ok = false),
                 result("search_prose", "命中 0 段（limit=5，最多扫描 20 章）", 0),
             ),
         )
-        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, dshRuntimeProvider = { _, _ -> runtime })
         val w = seedNovelWorld(f)
+        val runtime = scriptedRuntime(f, w, loop)
+        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, toolRuntimeProvider = { _, _ -> runtime })
 
         val result = agent.run(request(w, "查设定后继续写第一章"))
 
@@ -139,7 +159,7 @@ class DshToolReferenceContextTest {
         val agent = novelAgentWithRegistry(
             f,
             f.app.skillRegistry,
-            dshRuntimeProvider = { _, _ -> throw IllegalStateException("dsh runtime down") },
+            toolRuntimeProvider = { _, _ -> throw IllegalStateException("tool runtime down") },
         )
         val w = seedNovelWorld(f)
 
@@ -157,12 +177,13 @@ class DshToolReferenceContextTest {
         val gateway = RecordingGateway(routingGateway())
         val f = novelAgentFixture(gateway)
         val token = AgentRunCancellation()
-        val runtime = FakeDshRuntime(
+        val loop = ScriptedToolLoop(
             listOf(result("query_worldview", "林昭是北境剑修", 3)),
             beforeFirstEvent = { token.cancel() },
         )
-        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, dshRuntimeProvider = { _, _ -> runtime })
         val w = seedNovelWorld(f)
+        val runtime = scriptedRuntime(f, w, loop)
+        val agent = novelAgentWithRegistry(f, f.app.skillRegistry, toolRuntimeProvider = { _, _ -> runtime })
 
         val result = agent.run(request(w, "查设定后继续写第一章"), token)
 

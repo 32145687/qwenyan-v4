@@ -1,4 +1,4 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 import com.qianyan.agent.runtime.AgentResponseParser
 import com.qianyan.agent.runtime.AgentStep
@@ -27,7 +27,7 @@ import kotlinx.serialization.json.put
  * DSH-10 · 工具多轮循环（LLM → Tool → 结果回填 → LLM → …）。
  *
  * 与既有 [com.qianyan.agent.runtime.AgentRuntime] 同一 JSON 协议（[AgentResponseParser]），
- * 工具经既有 [ToolExecutor] / `ToolRegistry`（由 DshToolBridge 按 allowedTools 交集注册）。
+ * 工具经既有 [ToolExecutor] / `ToolRegistry`（由 ReadOnlyToolBridge 按 allowedTools 交集注册）。
  *
  * 硬预算：
  *  - 轮次 ≤ [MAX_ROUNDS]（默认 6，超出按 6 截断）；
@@ -45,7 +45,7 @@ import kotlinx.serialization.json.put
  * A-25：allowedTools 与注册工具交集为空 → 系统提示不广播 tool 协议与工具清单。
  * 所有事件摘要 ≤80 字（[RuntimeEvent.summarize]），工具结果本身由 DSH-09R 限额保证有界。
  */
-class DshToolLoop(
+open class ToolLoop(
     private val gateway: LLMGateway,
     private val registry: ToolRegistry,
     private val model: ModelProfile = ModelProfile.MOCK,
@@ -55,12 +55,15 @@ class DshToolLoop(
     /**
      * 执行一次带工具的推理循环（惰性事件流：每次拉取推进实际执行）。
      *
+     * BASE-4：`open` 仅为本包外测试提供脚本化事件流注入口（原契约假件的等价覆盖路径）；
+     * 生产行为逐字不变。
+     *
      * @param allowedTools 本次运行授权的工具名（与注册表再取交集）。
      * @param maxRounds 最大模型轮次（默认 6；上限 6）。
      * @param budgetMillis 总时长预算；≤0 = 不限制。
      * @param isCancelled 每轮开始 / 每次工具执行前的协作式取消检查。
      */
-    fun events(
+    open fun events(
         input: String,
         allowedTools: List<String>,
         maxRounds: Int = MAX_ROUNDS,
@@ -84,7 +87,7 @@ class DshToolLoop(
             ChatMessage(ChatRole.USER, input),
         )
 
-        yield(event(RuntimeEventKind.PHASE_START, "dsh-loop", "工具循环开始"))
+        yield(event(RuntimeEventKind.PHASE_START, "tool-loop", "工具循环开始"))
 
         for (round in 1..rounds) {
             if (isCancelled()) {
@@ -127,7 +130,7 @@ class DshToolLoop(
                             ok = true,
                         ),
                     )
-                    yield(event(RuntimeEventKind.PHASE_END, "dsh-loop", "工具循环结束", ok = true))
+                    yield(event(RuntimeEventKind.PHASE_END, "tool-loop", "工具循环结束", ok = true))
                     return@sequence
                 }
 
@@ -215,12 +218,12 @@ class DshToolLoop(
             // DSH-10D：轮末提前收敛——必须有可读事件说明原因（不伪造候选）。
             if (roundResults.isNotEmpty()) {
                 if (roundResults.all { it.ok && it.count == 0 }) {
-                    yield(event(RuntimeEventKind.PHASE_END, "dsh-loop", EMPTY_RESULT_SUMMARY, ok = true))
+                    yield(event(RuntimeEventKind.PHASE_END, "tool-loop", EMPTY_RESULT_SUMMARY, ok = true))
                     return@sequence
                 }
                 val signature = roundResults.joinToString(";") { "${it.name}|${it.argsKey}|${it.count}" }
                 if (signature == previousRoundSignature) {
-                    yield(event(RuntimeEventKind.PHASE_END, "dsh-loop", NO_PROGRESS_SUMMARY, ok = true))
+                    yield(event(RuntimeEventKind.PHASE_END, "tool-loop", NO_PROGRESS_SUMMARY, ok = true))
                     return@sequence
                 }
                 previousRoundSignature = signature
@@ -243,7 +246,7 @@ class DshToolLoop(
             ?: throw IllegalStateException("工具未注册：${request.toolName.value}")
         if (toolTimeoutMillis <= 0) return tool.execute(request, ToolContext())
         val executor = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "dsh-tool-call").apply { isDaemon = true }
+            Thread(runnable, "tool-call").apply { isDaemon = true }
         }
         try {
             val future = executor.submit<ToolResult> { tool.execute(request, ToolContext()) }
@@ -257,7 +260,7 @@ class DshToolLoop(
 
     /** 系统提示：只有真实注册（allowed ∩ 可用）非空时才广播 tool 协议（A-25）。 */
     private fun systemPrompt(tools: List<ToolDefinition>): String = buildString {
-        appendLine("你是 DSH 写作助手。请严格按以下 JSON 协议单步作答：")
+        appendLine("你是写作查证助手。请严格按以下 JSON 协议单步作答：")
         if (tools.isNotEmpty()) {
             appendLine("- 需要调用工具时返回 {\"tool\":\"<名称>\",\"arguments\":{...}}")
         }
@@ -333,10 +336,10 @@ class DshToolLoop(
     )
 
     private fun failed(summary: String): RuntimeEvent =
-        event(RuntimeEventKind.FAILED, "dsh-loop", summary, ok = false)
+        event(RuntimeEventKind.FAILED, "tool-loop", summary, ok = false)
 
     private fun cancelled(): RuntimeEvent =
-        event(RuntimeEventKind.CANCELLED, "dsh-loop", "任务已取消", ok = false)
+        event(RuntimeEventKind.CANCELLED, "tool-loop", "任务已取消", ok = false)
 
     private fun elapsedMillis(startNanos: Long): Long = (System.nanoTime() - startNanos) / 1_000_000
 

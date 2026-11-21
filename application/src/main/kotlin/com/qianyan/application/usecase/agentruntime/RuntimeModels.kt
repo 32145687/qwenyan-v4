@@ -1,14 +1,13 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 /**
- * DSH-04 · Runtime Adapter 契约（纯接口与模型，不接任何生产路径）。
+ * BASE-4 · Agent 工具运行时事件模型（原 DSH-04 契约的事件模型部分，随包迁移；纯模型，不接生产路径细节）。
  *
- * 本包只描述"运行时能做什么"：打开会话 → 派发任务 → 观察事件 / 取消，
- * 以及权限请求与应答。**不得**出现任何小说领域概念（见
- * `docs/project-control/dsh-runtime-contract.md` 与源码扫描守卫测试）。
+ * 只描述"运行时事件长什么样"：事件类型枚举、单条事件、派发任务。**不得**出现任何小说领域概念
+ * （源码扫描守卫测试，见 RuntimeModelsTest）。
  *
- * 事件通道选择 `Sequence`：事件由假件/适配器同步拉取，测试可精确控制消费进度
- * （消费 N 条后取消），且不引入协程/Flow 依赖；取消语义由 [RuntimeHandle.cancel] 显式表达。
+ * 事件通道选择 `Sequence`：事件由调用方同步拉取，测试可精确控制消费进度
+ * （消费 N 条后取消），且不引入协程/Flow 依赖；取消语义由 [ToolRunHandle.cancel] 显式表达。
  */
 
 /** 运行时事件类型（固定枚举；与文档事件表一一对应）。 */
@@ -73,39 +72,3 @@ data class RuntimeTask(
     val maxRounds: Int,
     val budgetMillis: Long,
 )
-
-/** 一次运行的事件句柄：拉取事件 + 取消。 */
-interface RuntimeHandle {
-    /** 事件流（同步拉取；取消后以 CANCELLED 结束，之后无事件）。 */
-    fun events(): Sequence<RuntimeEvent>
-
-    /** 请求取消；幂等。 */
-    fun cancel()
-}
-
-/** 一个运行时会话：派发任务获得句柄。 */
-interface RuntimeSession {
-    /** 会话标识（不透明字符串，同一 workflowRef 应可重复）。 */
-    val sessionId: String
-
-    fun dispatch(task: RuntimeTask): RuntimeHandle
-}
-
-/** 运行时入口：以不透明 workflowRef 打开会话。 */
-interface DshRuntime {
-    fun openSession(workflowRef: String): RuntimeSession
-}
-
-/** 权限请求（运行中需要人工裁决的动作）。 */
-data class PermissionRequest(
-    val requestId: String,
-    val action: String,
-    val summary: String,
-)
-
-/** 权限应答三态。 */
-enum class PermissionResponse {
-    APPROVED,
-    DENIED,
-    TIMEOUT,
-}

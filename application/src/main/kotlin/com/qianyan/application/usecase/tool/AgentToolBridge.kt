@@ -38,7 +38,7 @@ class AgentToolBridge(private val productTools: ProductToolService) {
         val available = productTools.availableTools().associateBy { it.toolName }
         // DSH-10B：四件 DSH 只读工具由 DSH Runtime（独立 Activity）执行，不进本 Product Tool 注册表；
         // 其余声明仍严格校验，未知工具继续 fail-fast。
-        val productAllowed = allowed.filter { it.value !in DshToolBridge.DSH_TOOL_NAMES }
+        val productAllowed = allowed.filter { it.value !in ReadOnlyToolBridge.READ_ONLY_TOOL_NAMES }
         val missing = productAllowed.filter { it !in available }
         require(missing.isEmpty()) {
             "Agent 工具声明与 ProductToolService 注册不一致，缺失: ${missing.joinToString(", ") { it.value }}"

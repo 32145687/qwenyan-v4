@@ -1,4 +1,4 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 import com.qianyan.model.ActivityId
 import com.qianyan.model.AgentSessionId
@@ -16,9 +16,12 @@ import kotlinx.datetime.Instant
  * DSH-08 · RuntimeEvent → **既有** Activity / ToolCallLog 映射（零新表、零新事实源）。
  *
  * 幂等：两表均无 eventId 列 → 行主键由 **(runId, seq) 确定性生成**
- * （activity_id / tool_call_id = `dsh-{runId}-{seq}`，工具事件加锚后缀），INSERT OR REPLACE
+ * （activity_id / tool_call_id = `agent-{runId}-{seq}`，工具事件加锚后缀），INSERT OR REPLACE
  * → 同键重复映射不产生第二行（在报告说明）。
  * 失败不阻断：单事件映射异常 runCatching + 一行 stderr，任务继续。
+ *
+ * BASE-3：本类改为 [EventBus] 订阅方——运行时发布 [RuntimeEventEmission]，本类消费并映射；
+ * 映射逻辑逐字不变，未收尾 TOOL_CALL 的 pending 表按 (sessionId, runId, toolName) 隔离（并发两任务不串）。
  *
  * 映射表：
  *  - PHASE_START/END、SKILL_SELECTED、MODEL_CALL、CANDIDATE_READY、GATE_WAIT、CANCELLED、FAILED
@@ -30,17 +33,25 @@ import kotlinx.datetime.Instant
 class RuntimeEventMapper(
     private val activities: ActivityRepository,
     private val toolCallLogs: ToolCallLogRepository,
-) {
+) : EventBusSubscriber {
 
-    /** O-118：最近一次尚未收尾的 TOOL_CALL（toolName → ToolCallId），用于把结果回写到同一行。 */
-    private var pendingToolCall: Pair<ToolCallId, String>? = null
+    /** O-118：尚未收尾的 TOOL_CALL（(sessionId, runId, toolName) → ToolCallId），用于把结果回写到同一行。 */
+    private val pendingToolCalls: MutableMap<String, ToolCallId> = HashMap()
+
+    /** BASE-3：订阅 [RuntimeEventEmission]，调用形态由直调 map() 改为经事件出口。 */
+    override fun onEvent(event: EventBusEvent) {
+        if (event is RuntimeEventEmission) {
+            map(event.sessionId, event.projectId, event.runId, event.seq, event.event, event.at)
+        }
+    }
 
     /** 映射一条事件；异常吞掉并打一行 stderr（不阻断运行）。 */
+    @Synchronized
     fun map(sessionId: AgentSessionId, projectId: ProjectId, runId: String, seq: Int, event: RuntimeEvent, at: Instant) {
         runCatching {
             mapEvent(sessionId, projectId, runId, seq, event, at)
         }.onFailure {
-            System.err.println("DSH-08: 事件映射失败（不阻断）: ${it.message}")
+            System.err.println("事件映射失败（不阻断）: ${it.message}")
         }
     }
 
@@ -52,7 +63,7 @@ class RuntimeEventMapper(
         event: RuntimeEvent,
         at: Instant,
     ) {
-        val rowKey = "dsh-$runId-$seq"
+        val rowKey = "agent-$runId-$seq"
         val status = statusOf(event)
         val errorText = if (event.ok == false) event.detailSummary else null
 
@@ -81,7 +92,7 @@ class RuntimeEventMapper(
                     inputSummary = event.detailSummary,
                 ),
             )
-            pendingToolCall = ToolCallId(rowKey) to event.name
+            pendingToolCalls[pendingKey(sessionId, runId, event.name)] = ToolCallId(rowKey)
             return
         }
 
@@ -100,9 +111,8 @@ class RuntimeEventMapper(
                 error = errorText,
             )
             activities.save(anchor)
-            val pending = pendingToolCall
-                ?.takeIf { it.second == event.name }
-                ?.let { (id, _) -> toolCallLogs.get(id) }
+            val pending = pendingToolCalls.remove(pendingKey(sessionId, runId, event.name))
+                ?.let { toolCallLogs.get(it) }
                 ?.takeIf { it.status == AgentLogStatus.RUNNING }
             if (pending != null) {
                 toolCallLogs.save(
@@ -113,7 +123,6 @@ class RuntimeEventMapper(
                         error = errorText,
                     ),
                 )
-                pendingToolCall = null
             } else {
                 // 找不到 TOOL_CALL 行（如映射中途重启）：按失败观察补一行，仍保持「一次结果最多一行」。
                 toolCallLogs.save(
@@ -166,4 +175,7 @@ class RuntimeEventMapper(
         event.resultCount?.let { append("（").append(it).append(" 条）") }
         event.durationMillis?.let { append(" · ").append(it).append("ms") }
     }
+
+    private fun pendingKey(sessionId: AgentSessionId, runId: String, toolName: String): String =
+        "${sessionId.value}\u0000$runId\u0000$toolName"
 }

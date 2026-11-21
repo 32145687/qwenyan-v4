@@ -21,11 +21,11 @@ import com.qianyan.application.usecase.session.AgentSessionUseCases
 import com.qianyan.application.usecase.tool.ProductToolNames
 import com.qianyan.application.usecase.tool.ProductToolService
 import com.qianyan.application.usecase.tool.DraftView
-import com.qianyan.application.usecase.tool.DshToolBridge
-import com.qianyan.application.usecase.dsh.DshRuntime
-import com.qianyan.application.usecase.dsh.DshToolLoop
-import com.qianyan.application.usecase.dsh.RuntimeEventKind
-import com.qianyan.application.usecase.dsh.RuntimeTask
+import com.qianyan.application.usecase.tool.ReadOnlyToolBridge
+import com.qianyan.application.usecase.agentruntime.RuntimeEventKind
+import com.qianyan.application.usecase.agentruntime.RuntimeTask
+import com.qianyan.application.usecase.agentruntime.ToolCallingRuntime
+import com.qianyan.application.usecase.agentruntime.ToolLoop
 import com.qianyan.model.NovelId
 import com.qianyan.application.usecase.workflow.ChapterWorkflowGateway
 import com.qianyan.application.usecase.writing.WriterAgent
@@ -173,11 +173,11 @@ class NovelAgent internal constructor(
     private val workflowGateway: ChapterWorkflowGateway? = null,
     errorMapper: ErrorMapper,
     /**
-     * DSH-10B：按项目/作品提供已启用的 DSH 工具 Runtime。
+     * DSH-10B：按项目/作品提供已启用的只读工具 Runtime（BASE-4：直驱具体类，无契约接口间接层）。
      *
-     * null = 未装配（不触发工具阶段，既有测试/调用零变化）；容器默认装配（DSH 默认启用）。
+     * null = 未装配（不触发工具阶段，既有测试/调用零变化）；容器默认装配（默认启用）。
      */
-    private val dshRuntimeProvider: ((ProjectId, NovelId) -> DshRuntime?)? = null,
+    private val toolRuntimeProvider: ((ProjectId, NovelId) -> ToolCallingRuntime?)? = null,
 ) : UseCase(errorMapper) {
 
     /** Phase 6：Skill 契约字段的生产读取与执行前一致性校验。 */
@@ -988,36 +988,36 @@ class NovelAgent internal constructor(
      * DSH-10B · 写作/规划真实路径的工具阶段。
      *
      * 触发条件（全部满足）：
-     *  1. 容器已装配 [DshRuntime]；
-     *  2. 当前 Skill 的 allowedTools 明确声明了 DSH 四件之一（A-25：空集不触发、不广播）；
+     *  1. 容器已装配 [ToolCallingRuntime]；
+     *  2. 当前 Skill 的 allowedTools 明确声明了四件只读工具之一（A-25：空集不触发、不广播）；
      *  3. 用户意图包含查证类关键词（避免对纯续写任务额外增加一次模型回合）。
      *
-     * 行为：经 `dshRuntime.dispatch` 执行真实多轮工具循环（预算 6 次 / 60s），事件由 RuntimeEventMapper
+     * 行为：经 `toolRuntime.dispatch` 执行真实多轮工具循环（预算 6 次 / 60s），事件由 RuntimeEventMapper
      * 落入既有 Activity / ToolCallLog（同会话，UI「执行过程」可见）；本次运行的**成功工具结果**（`TOOL_RESULT`
      * 且 `ok=true`）被拼成有界 [RunState.referenceContext]（DSH-10C），供 Planner / Writer prompt 一次性参考；
      * 不写正文 / Canonical / 对话记忆。空结果 / 失败 / 超预算 / 取消 → null，不影响既有写作流程。
      */
-    private fun runDshToolPhase(
+    private fun runToolPhase(
         skill: Skill,
         request: NovelAgentRequest,
         project: Project,
         state: RunState,
     ) {
-        val provider = dshRuntimeProvider ?: return
-        val dshTools = skill.allowedTools.map { it.value }.filter { it in DshToolBridge.DSH_TOOL_NAMES }
-        if (dshTools.isEmpty()) return
-        if (DSH_LOOKUP_MARKERS.none { request.userIntent.contains(it) }) return
+        val provider = toolRuntimeProvider ?: return
+        val readOnlyTools = skill.allowedTools.map { it.value }.filter { it in ReadOnlyToolBridge.READ_ONLY_TOOL_NAMES }
+        if (readOnlyTools.isEmpty()) return
+        if (TOOL_PHASE_LOOKUP_MARKERS.none { request.userIntent.contains(it) }) return
 
         val runtime = runCatching { provider(project.projectId, project.novelId) }.getOrNull() ?: return
         state.referenceContext = runCatching {
             val task = RuntimeTask(
                 input = request.userIntent,
-                allowedTools = dshTools,
-                maxRounds = DshToolLoop.MAX_ROUNDS,
-                budgetMillis = DSH_TOOL_PHASE_BUDGET_MILLIS,
+                allowedTools = readOnlyTools,
+                maxRounds = ToolLoop.MAX_ROUNDS,
+                budgetMillis = TOOL_PHASE_BUDGET_MILLIS,
             )
             // 空串 = 不绑定 Workflow 引用 → 复用编排层当前 ACTIVE 会话（面板同会话可见）。
-            val handle = runtime.openSession(workflowRef = "").dispatch(task)
+            val handle = runtime.dispatch(task, workflowRef = "")
             val lines = mutableListOf<String>()
             for (event in handle.events()) {
                 if (state.cancellation?.isCancelled() == true) {
@@ -1062,7 +1062,7 @@ class NovelAgent internal constructor(
                 "Skill ${skill.skillId.value} 契约与执行不一致: ${violations.joinToString("; ")}",
             )
         }
-        runDshToolPhase(skill, request, project, state)
+        runToolPhase(skill, request, project, state)
         val outcome = when (skill.skillId) {
             CoreSkills.WRITING.skillId -> generateNewContent(skill, request, project, intent, activityId, requireContextPack(contextPack), state)
             CoreSkills.REWRITE_REVISION.skillId -> reviseExistingContent(skill, request, activityId, state, critiqueOverride)
@@ -1848,11 +1848,11 @@ class NovelAgent internal constructor(
     private companion object {
 
         /** DSH-10B：用户意图包含以下关键词时才触发工具阶段（避免纯续写额外开销）。 */
-        private val DSH_LOOKUP_MARKERS: List<String> =
+        private val TOOL_PHASE_LOOKUP_MARKERS: List<String> =
             listOf("查", "设定", "世界观", "人物", "伏笔", "资料", "背景")
 
         /** DSH-10B：单次工具阶段总时长预算。 */
-        private const val DSH_TOOL_PHASE_BUDGET_MILLIS: Long = 60_000L
+        private const val TOOL_PHASE_BUDGET_MILLIS: Long = 60_000L
 
         /** 工具业务失败稳定码前缀（I5 契约：`NOT_FOUND: ...`）。 */
         const val NOT_FOUND_CODE: String = "NOT_FOUND"

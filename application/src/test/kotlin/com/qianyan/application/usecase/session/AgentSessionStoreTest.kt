@@ -16,19 +16,19 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 /**
- * DSH-05 · DshSessionStore 测试（内存库；复用既有 AgentSession 表与生命周期规则）。
+ * DSH-05 · AgentSessionStore 测试（内存库；复用既有 AgentSession 表与生命周期规则）。
  *
  * 覆盖：复用（同 workflowRef）/ workflowId 不匹配新建 / workflowRef=null 只复用无引用会话 /
  * activate / finish 三终态与非法迁移拒绝 / 同终态幂等 / resume。
  */
-class DshSessionStoreTest {
+class AgentSessionStoreTest {
 
     private val projectId = ProjectId("p-dsh05")
     private val novelId = NovelId("n-dsh05")
     private val t1 = Instant.fromEpochMilliseconds(1_700_000_000_000)
     private val t2 = Instant.fromEpochMilliseconds(1_700_000_060_000)
 
-    private fun store(): Pair<DshSessionStore, JdbcSqliteDriver> {
+    private fun store(): Pair<AgentSessionStore, JdbcSqliteDriver> {
         val h = QianyanDbFactory.open(JdbcSqliteDriver.IN_MEMORY)
         val driver = h.driver as JdbcSqliteDriver
         driver.execute(
@@ -38,7 +38,7 @@ class DshSessionStoreTest {
             0,
         )
         val repo: AgentSessionRepository = SqliteAgentSessionRepository(h.db)
-        return DshSessionStore(repo) to driver
+        return AgentSessionStore(repo) to driver
     }
 
     @Test

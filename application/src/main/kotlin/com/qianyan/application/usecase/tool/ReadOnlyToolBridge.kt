@@ -19,18 +19,18 @@ import kotlinx.serialization.json.put
 /**
  * DSH-10 · 四件只读工具 → 既有 Agent 工具链（[ToolRegistry] / [Tool]）的桥。
  *
- * 形态与 [AgentToolBridge] 一致：同名同 definition 包装，执行转调 [DshToolReader]。
+ * 形态与 [AgentToolBridge] 一致：同名同 definition 包装，执行转调 [ReadOnlyToolReader]。
  * **严格按 allowed 交集注册**：空集 → 空注册表（配合 A-25：不广播 tool 协议）。
- * 权限（ActionPolicy）与留痕（ToolCallLog）由 [DshToolReader.execute] 内部完成。
+ * 权限（ActionPolicy）与留痕（ToolCallLog）由 [ReadOnlyToolReader.execute] 内部完成。
  */
-class DshToolBridge(
-    private val reader: DshToolReader,
-    private val scope: DshToolScope,
+class ReadOnlyToolBridge(
+    private val reader: ReadOnlyToolReader,
+    private val scope: ReadOnlyToolScope,
 ) {
 
     /** 按 allowed ∩ 四件白名单构建注册表（顺序稳定：按名称排序）。 */
     fun registry(allowed: List<String>): ToolRegistry {
-        val chosen = DSH_TOOL_NAMES.intersect(allowed.toSet()).sorted()
+        val chosen = READ_ONLY_TOOL_NAMES.intersect(allowed.toSet()).sorted()
         val registry = ToolRegistry()
         chosen.forEach { name -> registry.register(Adapter(name)) }
         return registry
@@ -63,7 +63,7 @@ class DshToolBridge(
 
     companion object {
         /** 四件只读工具名（与 DSH-09 契约一致）。 */
-        val DSH_TOOL_NAMES: Set<String> = setOf(
+        val READ_ONLY_TOOL_NAMES: Set<String> = setOf(
             "query_worldview",
             "query_foundation",
             "search_prose",

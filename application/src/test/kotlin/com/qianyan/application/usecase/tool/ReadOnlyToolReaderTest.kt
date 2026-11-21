@@ -1,4 +1,4 @@
-﻿package com.qianyan.application.usecase.tool
+package com.qianyan.application.usecase.tool
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.qianyan.application.di.ApplicationContainer
@@ -40,17 +40,17 @@ import kotlin.test.assertTrue
  * 覆盖：世界观命中/空世界、基础设定/无设定、正文检索 limit 与 20 章上限、字段拼装 2000 字截断、
  * 缺作用域不伪造、ActionPolicy 拒绝不抛异常。
  */
-class DshToolReaderTest {
+class ReadOnlyToolReaderTest {
 
     private val now = Clock.System.now()
 
     private class F(
         val app: ApplicationContainer,
         val handle: QianyanDbHandle,
-        val executor: DshToolReader,
+        val executor: ReadOnlyToolReader,
     ) {
         fun close() {
-            DshToolCatalog.unbind()
+            ReadOnlyToolCatalog.unbind()
             handle.driver.close()
         }
     }
@@ -62,7 +62,7 @@ class DshToolReaderTest {
     ): F {
         val handle = QianyanDbFactory.open(JdbcSqliteDriver.IN_MEMORY)
         val app = ApplicationContainer.fromDriver(handle.driver, MockLLMGateway())
-        val executor = DshToolReader(
+        val executor = ReadOnlyToolReader(
             novels = app.novels,
             projects = app.projects,
             chapters = app.chapters,
@@ -80,9 +80,9 @@ class DshToolReaderTest {
         synopsis: String = "",
     ): NovelId = app.novels.createOriginal(title = title, genre = genre, synopsis = synopsis)
 
-    private fun scopeOf(app: ApplicationContainer, novelId: NovelId): DshToolScope {
+    private fun scopeOf(app: ApplicationContainer, novelId: NovelId): ReadOnlyToolScope {
         val projectId: ProjectId = app.novels.getNovel(novelId)!!.projectId
-        return DshToolScope(projectId = projectId, novelId = novelId)
+        return ReadOnlyToolScope(projectId = projectId, novelId = novelId)
     }
 
     private fun seedWorld(app: ApplicationContainer, novelId: NovelId, description: String = "") {
@@ -129,7 +129,7 @@ class DshToolReaderTest {
         )
     }
 
-    private fun obj(result: DshToolResult) = Json.parseToJsonElement(result.content!!).jsonObject
+    private fun obj(result: ReadOnlyToolResult) = Json.parseToJsonElement(result.content!!).jsonObject
 
     /* 1. query_worldview：有数据 → 条数与摘要（每条 ≤120），经 Catalog.bind 三参入口 */
     @Test
@@ -138,9 +138,9 @@ class DshToolReaderTest {
         val novelId = createNovel(f.app, "世界观书")
         seedWorld(f.app, novelId, description = "甲".repeat(300))
         val scope = scopeOf(f.app, novelId)
-        DshToolCatalog.bind(f.executor)
+        ReadOnlyToolCatalog.bind(f.executor)
         try {
-            val result = DshToolCatalog.executeScoped("query_worldview", mapOf("query" to "沈青梧"), scope)
+            val result = ReadOnlyToolCatalog.executeScoped("query_worldview", mapOf("query" to "沈青梧"), scope)
 
             assertTrue(result.ok, "读取应成功: ${result.summary}")
             val json = obj(result)
@@ -289,7 +289,7 @@ class DshToolReaderTest {
     /* 8. 两参 execute：缺作用域 → ok=false，且不伪造内容 */
     @Test
     fun `execute without scope reports missing scope and never fabricates`() {
-        val result = DshToolCatalog.execute("query_worldview", mapOf("query" to "主角"))
+        val result = ReadOnlyToolCatalog.execute("query_worldview", mapOf("query" to "主角"))
 
         assertFalse(result.ok)
         assertTrue("缺少作用域" in result.summary, "summary=${result.summary}")
@@ -313,4 +313,3 @@ class DshToolReaderTest {
         f.close()
     }
 }
-

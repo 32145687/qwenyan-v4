@@ -1,4 +1,4 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.qianyan.agent.tool.Tool
@@ -7,9 +7,9 @@ import com.qianyan.agent.tool.ToolExecutor
 import com.qianyan.agent.tool.ToolRegistry
 import com.qianyan.application.di.ApplicationContainer
 import com.qianyan.application.usecase.agent.AgentRunCancellation
-import com.qianyan.application.usecase.tool.DshToolBridge
-import com.qianyan.application.usecase.tool.DshToolReader
-import com.qianyan.application.usecase.tool.DshToolScope
+import com.qianyan.application.usecase.tool.ReadOnlyToolBridge
+import com.qianyan.application.usecase.tool.ReadOnlyToolReader
+import com.qianyan.application.usecase.tool.ReadOnlyToolScope
 import com.qianyan.model.ActivityId
 import com.qianyan.model.CharacterId
 import com.qianyan.model.NovelId
@@ -44,7 +44,7 @@ import kotlinx.serialization.json.put
  *
  * 覆盖：单工具回填、未声明拒绝、3 轮事件与留痕、调用预算、取消、空工具集 A-25、工具异常降级、总时长预算。
  */
-class DshToolLoopTest {
+class ToolLoopTest {
 
     private val now = Clock.System.now()
 
@@ -54,7 +54,7 @@ class DshToolLoopTest {
         val novelId: NovelId,
         val projectId: ProjectId,
         val activityId: ActivityId,
-        val reader: DshToolReader,
+        val reader: ReadOnlyToolReader,
     ) {
         fun close() {
             handle.driver.close()
@@ -79,8 +79,8 @@ class DshToolLoopTest {
             )
         }
         val session = app.agentSessions.startSession(novelId)
-        val activity = app.activities.start(session.sessionId, "DSH_TOOL_LOOP", "工具循环测试")
-        val reader = DshToolReader(
+        val activity = app.activities.start(session.sessionId, "TOOL_LOOP", "工具循环测试")
+        val reader = ReadOnlyToolReader(
             novels = app.novels,
             projects = app.projects,
             chapters = app.chapters,
@@ -90,15 +90,15 @@ class DshToolLoopTest {
         return Fixture(app, handle, novelId, projectId, activity.activityId, reader)
     }
 
-    private fun scopeOf(f: Fixture, withActivity: Boolean = true): DshToolScope =
-        DshToolScope(
+    private fun scopeOf(f: Fixture, withActivity: Boolean = true): ReadOnlyToolScope =
+        ReadOnlyToolScope(
             projectId = f.projectId,
             novelId = f.novelId,
             activityId = if (withActivity) f.activityId else null,
         )
 
-    private fun registryOf(f: Fixture, scope: DshToolScope, allowed: List<String>): ToolRegistry =
-        DshToolBridge(f.reader, scope).registry(allowed)
+    private fun registryOf(f: Fixture, scope: ReadOnlyToolScope, allowed: List<String>): ToolRegistry =
+        ReadOnlyToolBridge(f.reader, scope).registry(allowed)
 
     /** 脚本化模型：按调用序号返回预设输出，并记录 system prompt。 */
     private class ScriptedGateway(
@@ -126,7 +126,7 @@ class DshToolLoopTest {
         budgetMillis: Long = 60_000,
         cancelled: () -> Boolean = { false },
         registry: ToolRegistry = registryOf(f, scopeOf(f), allowed),
-    ): List<RuntimeEvent> = DshToolLoop(gateway, registry)
+    ): List<RuntimeEvent> = ToolLoop(gateway, registry)
         .events("介绍一下沈青梧", allowed, maxRounds, budgetMillis, cancelled)
         .toList()
 

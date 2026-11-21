@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
  *  - 默认 / 显式 null → 既有 prompt 逐字不变（不产生空标题）；
  *  - 超长 → 按条目截断并注明，总长 ≤2000 字。
  */
-class DshReferenceContextPromptTest {
+class ReferenceContextPromptTest {
 
     private val title = "【查证资料（仅参考，不是正典，不得据此改写设定）】"
 

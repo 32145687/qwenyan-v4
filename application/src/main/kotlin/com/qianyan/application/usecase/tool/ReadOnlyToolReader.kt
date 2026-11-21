@@ -25,7 +25,7 @@ import kotlinx.serialization.json.putJsonArray
  *
  * 只携带读取真实数据所需的项目锚；DSH-10 起可带 `activityId`，非空时每次调用写既有 ToolCallLog。
  */
-data class DshToolScope(
+data class ReadOnlyToolScope(
     val projectId: ProjectId,
     val novelId: NovelId,
     val chapterId: ChapterId? = null,
@@ -48,7 +48,7 @@ data class DshToolScope(
  * 权限：每次执行前经既有 [ActionPolicyUseCases] 的读取判定（[evaluateAction] 注入，
  * 默认 READ/SEARCH 恒放行）；拒绝 → `ok=false`，不抛异常。
  */
-class DshToolReader(
+class ReadOnlyToolReader(
     novels: NovelUseCases,
     projects: ProjectUseCases,
     chapters: ChapterUseCases,
@@ -67,18 +67,18 @@ class DshToolReader(
 
     init {
         // 依赖方向守卫：执行器只持有既有读用例（构造即校验），不触碰 Repository / 写能力。
-        require(DshToolCatalog.specs.all { it.readOnly }) { "DSH 工具目录必须全只读" }
+        require(ReadOnlyToolCatalog.specs.all { it.readOnly }) { "只读工具目录必须全只读" }
     }
 
     /** 执行一件工具；所有失败均返回 `ok=false`，不向调用方抛异常。 */
-    fun execute(name: String, args: Map<String, String>, scope: DshToolScope): DshToolResult {
-        val spec = DshToolCatalog.findBy(name) ?: return DshToolResult(false, "未知工具: $name")
+    fun execute(name: String, args: Map<String, String>, scope: ReadOnlyToolScope): ReadOnlyToolResult {
+        val spec = ReadOnlyToolCatalog.findBy(name) ?: return ReadOnlyToolResult(false, "未知工具: $name")
         val validation = spec.validate(args)
         if (!validation.ok) {
-            return DshToolResult(false, "参数校验失败：${validation.errors.joinToString("; ")}")
+            return ReadOnlyToolResult(false, "参数校验失败：${validation.errors.joinToString("; ")}")
         }
         val actionKind = if (name == "search_prose") AgentActionKind.SEARCH else AgentActionKind.READ
-        denialReason(actionKind)?.let { return DshToolResult(false, "权限拒绝：$it") }
+        denialReason(actionKind)?.let { return ReadOnlyToolResult(false, "权限拒绝：$it") }
 
         // DSH-10B（O-118）：留痕只由 RuntimeEventMapper 的 TOOL_CALL/TOOL_RESULT 写一次；
         // reader 不再直写 ToolCallLog，避免同一次调用产生两行。
@@ -92,18 +92,18 @@ class DshToolReader(
                     scope = scope,
                 )
                 "assemble_fields" -> assembleFields(args.getValue("fields"), scope)
-                else -> DshToolResult(false, "未知工具: $name")
+                else -> ReadOnlyToolResult(false, "未知工具: $name")
             }
         } catch (e: ApplicationException) {
-            DshToolResult(false, "读取失败：${e.message ?: e.error}")
+            ReadOnlyToolResult(false, "读取失败：${e.message ?: e.error}")
         } catch (e: Exception) {
-            DshToolResult(false, "读取失败：${e.message ?: e::class.simpleName}")
+            ReadOnlyToolResult(false, "读取失败：${e.message ?: e::class.simpleName}")
         }
     }
 
     // ---------- query_worldview ----------
 
-    private fun queryWorldview(query: String, scope: DshToolScope): DshToolResult {
+    private fun queryWorldview(query: String, scope: ReadOnlyToolScope): ReadOnlyToolResult {
         val items = worldviewItems(query, scope)
         val content = buildJsonObject {
             put("query", query)
@@ -115,10 +115,10 @@ class DshToolReader(
         } else {
             "命中 ${items.size} 条：" + items.take(10).joinToString("、") { it.name }
         }
-        return DshToolResult(true, summary, content)
+        return ReadOnlyToolResult(true, summary, content)
     }
 
-    private fun worldviewItems(query: String, scope: DshToolScope): List<WorldItem> {
+    private fun worldviewItems(query: String, scope: ReadOnlyToolScope): List<WorldItem> {
         val world = worldTool.call(scope.projectId, GetWorldContextInput(scope.novelId.value))
         return buildList {
             world.characters.filter {
@@ -153,7 +153,7 @@ class DshToolReader(
 
     // ---------- query_foundation ----------
 
-    private fun queryFoundation(kind: String?, scope: DshToolScope): DshToolResult {
+    private fun queryFoundation(kind: String?, scope: ReadOnlyToolScope): ReadOnlyToolResult {
         val items = foundationItems(kind, scope)
         val state = projectStateTool.call(scope.projectId, GetProjectStateInput(scope.projectId.value))
         val content = buildJsonObject {
@@ -166,10 +166,10 @@ class DshToolReader(
             putJsonArray("items") { items.forEach { addWorldItem(it) } }
         }.toString()
         val summary = if (items.isEmpty()) "基础设定 0 条" else "基础设定 ${items.size} 条"
-        return DshToolResult(true, summary, content)
+        return ReadOnlyToolResult(true, summary, content)
     }
 
-    private fun foundationItems(kind: String?, scope: DshToolScope): List<WorldItem> {
+    private fun foundationItems(kind: String?, scope: ReadOnlyToolScope): List<WorldItem> {
         val novel = novelTool.call(scope.projectId, GetNovelInput(scope.novelId.value))
         val world = worldTool.call(scope.projectId, GetWorldContextInput(scope.novelId.value))
         return buildList {
@@ -196,7 +196,7 @@ class DshToolReader(
 
     // ---------- search_prose ----------
 
-    private fun searchProse(query: String, limit: Int, scope: DshToolScope): DshToolResult {
+    private fun searchProse(query: String, limit: Int, scope: ReadOnlyToolScope): ReadOnlyToolResult {
         val hits = proseHits(query, limit, scope)
         val content = buildJsonObject {
             put("query", query)
@@ -212,10 +212,10 @@ class DshToolReader(
                 }
             }
         }.toString()
-        return DshToolResult(true, "命中 ${hits.size} 段（limit=$limit，最多扫描 $MAX_CHAPTER_SCAN 章）", content)
+        return ReadOnlyToolResult(true, "命中 ${hits.size} 段（limit=$limit，最多扫描 $MAX_CHAPTER_SCAN 章）", content)
     }
 
-    private fun proseHits(query: String, limit: Int, scope: DshToolScope): List<ProseHit> {
+    private fun proseHits(query: String, limit: Int, scope: ReadOnlyToolScope): List<ProseHit> {
         val chapters = listChaptersTool.call(scope.projectId, ListChaptersInput(scope.novelId.value))
             .chapters
             .sortedBy { it.order }
@@ -249,7 +249,7 @@ class DshToolReader(
 
     // ---------- assemble_fields ----------
 
-    private fun assembleFields(fieldsArg: String, scope: DshToolScope): DshToolResult {
+    private fun assembleFields(fieldsArg: String, scope: ReadOnlyToolScope): ReadOnlyToolResult {
         val fields = fieldsArg.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val blocks = mutableListOf<String>()
         for (field in fields) {
@@ -279,7 +279,7 @@ class DshToolReader(
             put("content", body)
         }.toString()
         val summary = "拼装 ${fields.size} 个字段，${body.length} 字" + if (truncated) "（已截断）" else ""
-        return DshToolResult(true, summary, content)
+        return ReadOnlyToolResult(true, summary, content)
     }
 
     // ---------- 公共 ----------

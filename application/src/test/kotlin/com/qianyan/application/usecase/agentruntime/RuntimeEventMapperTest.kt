@@ -1,4 +1,4 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
  */
 class RuntimeEventMapperTest {
 
-    private val sessionId = AgentSessionId("dsh-test-session")
+    private val sessionId = AgentSessionId("agent-test-session")
     private val projectId = ProjectId("p-dsh08")
     private val runId = "run-1"
     private val at = Instant.fromEpochMilliseconds(1_700_000_000_000)
@@ -102,30 +102,30 @@ class RuntimeEventMapperTest {
         )
 
         // 非工具事件 → Activity（kind = 事件名；ok → 状态；终态带 completed_at）
-        val phaseStart = activityById(h, "dsh-$runId-0")!!
+        val phaseStart = activityById(h, "agent-$runId-0")!!
         assertEquals("PHASE_START", phaseStart.kind)
         assertEquals(AgentLogStatus.RUNNING, phaseStart.status, "无结果 → RUNNING")
         assertNullCompleted(phaseStart.completedAt)
 
-        val ready = activityById(h, "dsh-$runId-3")!!
+        val ready = activityById(h, "agent-$runId-3")!!
         assertEquals(AgentLogStatus.COMPLETED, ready.status)
         assertEquals(at, ready.completedAt)
 
-        val failed = activityById(h, "dsh-$runId-4")!!
+        val failed = activityById(h, "agent-$runId-4")!!
         assertEquals(AgentLogStatus.FAILED, failed.status)
         assertEquals("模型超时", failed.error)
 
         // 工具事件 → Activity 锚 + 单行 ToolCallLog（O-118：CALL 建行，RESULT 回写同一行）
-        val callAnchor = activityById(h, "dsh-$runId-1")!!
+        val callAnchor = activityById(h, "agent-$runId-1")!!
         assertEquals("TOOL_CALL", callAnchor.kind)
-        val call = toolLogById(h, "dsh-$runId-1")!!
+        val call = toolLogById(h, "agent-$runId-1")!!
         assertEquals("tool.list_chapters", call.toolName.value)
         assertEquals("第 1 轮工具调用", call.inputSummary)
         assertEquals(AgentLogStatus.COMPLETED, call.status, "CALL 由同一次 RESULT 收尾")
         assertEquals("第 1 轮工具返回（3 条）", call.outputSummary, "结果量并入同一行输出摘要")
-        assertEquals(null, toolLogById(h, "dsh-$runId-2"), "结果事件不得新建第二行")
+        assertEquals(null, toolLogById(h, "agent-$runId-2"), "结果事件不得新建第二行")
 
-        val orphan = toolLogById(h, "dsh-$runId-5")!!
+        val orphan = toolLogById(h, "agent-$runId-5")!!
         assertEquals(AgentLogStatus.RUNNING, orphan.status, "CALL 无结果 → RUNNING")
         h.driver.close()
     }

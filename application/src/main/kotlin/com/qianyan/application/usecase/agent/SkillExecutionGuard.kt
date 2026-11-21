@@ -2,7 +2,7 @@ package com.qianyan.application.usecase.agent
 
 import com.qianyan.application.usecase.action.ActionPolicyUseCases
 import com.qianyan.application.usecase.context.ContextEngineUseCases
-import com.qianyan.application.usecase.tool.DshToolBridge
+import com.qianyan.application.usecase.tool.ReadOnlyToolBridge
 import com.qianyan.application.usecase.tool.ProductToolService
 import com.qianyan.model.AgentId
 import com.qianyan.model.action.ActionDecision
@@ -29,7 +29,7 @@ class SkillExecutionGuard(
         skill.allowedTools
             // DSH-10B：四件 DSH 只读工具不经 ProductToolService 注册，而由 DSH Runtime 执行；
             // 其余声明仍必须出现在既有 Product Tool 目录中。
-            .filter { productTools.find(it) == null && it.value !in DshToolBridge.DSH_TOOL_NAMES }
+            .filter { productTools.find(it) == null && it.value !in ReadOnlyToolBridge.READ_ONLY_TOOL_NAMES }
             .forEach { add("allowedTools 声明了未注册工具: ${it.value}") }
 
         skill.requiredContext

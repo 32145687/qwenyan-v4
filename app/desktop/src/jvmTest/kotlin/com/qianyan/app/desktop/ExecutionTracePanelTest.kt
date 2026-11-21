@@ -25,9 +25,9 @@ import kotlinx.coroutines.withTimeout
  * 开关默认开 + 落盘恢复；重开状态仍可从库回看（重启不丢）；源码守卫（设置「对话」组、
  * 面板接线、不复活「界面」页）。
  */
-class Dsh08BExecutionTraceTest {
+class ExecutionTracePanelTest {
 
-    private fun graphAt(dir: Path = Files.createTempDirectory("qianyan-dsh08b")): DesktopGraph {
+    private fun graphAt(dir: Path = Files.createTempDirectory("qianyan-execution-trace")): DesktopGraph {
         val ctor = DesktopGraph::class.java.getDeclaredConstructor(
             Path::class.java,
             FileProviderCredentialStore::class.java,
@@ -79,7 +79,7 @@ class Dsh08BExecutionTraceTest {
 
     @Test
     fun `show execution trace defaults on and persists across graphs`() {
-        val dir = Files.createTempDirectory("qianyan-dsh08b-pref")
+        val dir = Files.createTempDirectory("qianyan-execution-trace-pref")
         val graph1 = graphAt(dir)
         val state1 = DesktopAppState(graph1)
         assertTrue(state1.showExecutionTrace, "默认开")

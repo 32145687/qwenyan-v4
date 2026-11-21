@@ -1,12 +1,12 @@
-package com.qianyan.application.usecase.dsh
+package com.qianyan.application.usecase.agentruntime
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.qianyan.application.di.ApplicationContainer
 import com.qianyan.application.error.ErrorMapper
 import com.qianyan.application.usecase.log.ActivityUseCases
-import com.qianyan.application.usecase.session.DshSessionStore
-import com.qianyan.application.usecase.tool.DshToolBridge
-import com.qianyan.application.usecase.tool.DshToolReader
+import com.qianyan.application.usecase.session.AgentSessionStore
+import com.qianyan.application.usecase.tool.ReadOnlyToolBridge
+import com.qianyan.application.usecase.tool.ReadOnlyToolReader
 import com.qianyan.model.CharacterId
 import com.qianyan.model.character.Character
 import com.qianyan.model.log.AgentLogStatus
@@ -28,12 +28,12 @@ import kotlin.test.assertTrue
 import kotlinx.datetime.Clock
 
 /**
- * DSH-10 · 生产装配冒烟：DshToolCallingRuntime = 既有 AgentSession + Activity + 工具循环 + 事件映射。
+ * DSH-10 · 生产装配冒烟：ToolCallingRuntime = 既有 AgentSession + Activity + 工具循环 + 事件映射。
  *
  * 验证：模型经真实 Runtime 调工具 → ToolCallLog 落库 → 事件映射 → 会话 COMPLETED；
- * 以及容器默认关闭时 `dshRuntime` 返回 null（既有行为零变化）。
+ * 以及容器默认关闭时 `toolRuntime` 返回 null（既有行为零变化）。
  */
-class DshToolCallingRuntimeTest {
+class ToolCallingRuntimeTest {
 
     private class ScriptedGateway(private val responses: List<String>) : LLMGateway {
         private var index = 0
@@ -64,7 +64,7 @@ class DshToolCallingRuntimeTest {
         val activitiesRepo = SqliteActivityRepository(handle.db)
         val toolLogsRepo = SqliteToolCallLogRepository(handle.db)
         val activities = ActivityUseCases(sessionsRepo, activitiesRepo, ErrorMapper)
-        val reader = DshToolReader(
+        val reader = ReadOnlyToolReader(
             novels = app.novels,
             projects = app.projects,
             chapters = app.chapters,
@@ -77,13 +77,13 @@ class DshToolCallingRuntimeTest {
                 "{\"answer\":\"沈青梧已登记。\"}",
             ),
         )
-        val runtime = DshToolCallingRuntime(
-            store = DshSessionStore(sessionsRepo),
+        val runtime = ToolCallingRuntime(
+            store = AgentSessionStore(sessionsRepo),
             activities = activities,
             projectId = projectId,
             novelId = novelId,
             loopFactory = { scope ->
-                DshToolLoop(gateway, DshToolBridge(reader, scope).registry(listOf("query_worldview")))
+                ToolLoop(gateway, ReadOnlyToolBridge(reader, scope).registry(listOf("query_worldview")))
             },
             mapper = RuntimeEventMapper(activitiesRepo, toolLogsRepo),
         )
@@ -94,7 +94,7 @@ class DshToolCallingRuntimeTest {
             maxRounds = 6,
             budgetMillis = 60_000,
         )
-        val events = runtime.openSession("wf-rt").dispatch(task).events().toList()
+        val events = runtime.dispatch(task, workflowRef = "wf-rt").events().toList()
 
         assertEquals(RuntimeEventKind.CANDIDATE_READY, events[events.size - 2].kind)
         assertEquals(RuntimeEventKind.PHASE_END, events.last().kind)
@@ -107,13 +107,13 @@ class DshToolCallingRuntimeTest {
     }
 
     @Test
-    fun `container exposes dsh runtime by default`() {
+    fun `container exposes tool runtime by default`() {
         val handle = QianyanDbFactory.open(JdbcSqliteDriver.IN_MEMORY)
         val app = ApplicationContainer.fromDriver(handle.driver, MockLLMGateway())
         val novelId = app.novels.createOriginal("默认开启书")
         val projectId = app.novels.getNovel(novelId)!!.projectId
 
-        assertTrue(app.dshRuntime(projectId, novelId) != null, "DSH-10B：默认启用")
+        assertTrue(app.toolRuntime(projectId, novelId) != null, "DSH-10B：默认启用")
         handle.driver.close()
     }
 }

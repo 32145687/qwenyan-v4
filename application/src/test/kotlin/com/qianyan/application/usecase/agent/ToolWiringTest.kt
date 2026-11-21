@@ -25,14 +25,14 @@ import kotlinx.datetime.Clock
 /**
  * DSH-10B · 生产接线验收（writing 路径真实触发工具阶段）。
  *
- *  - CoreSkills.WRITING 声明四件 DSH 工具，且 SkillExecutionGuard 不再判为「未注册工具」；
- *  - 需要查设定的写作任务 → NovelAgent 经 dshRuntime.dispatch 真跑一轮工具调用；
+ *  - CoreSkills.WRITING 声明四件只读工具，且 SkillExecutionGuard 不再判为「未注册工具」；
+ *  - 需要查设定的写作任务 → NovelAgent 经 toolRuntime.dispatch 真跑一轮工具调用；
  *  - 一次调用 = 恰好 1 行 ToolCallLog（O-118），同会话 Activity 可见（面板数据源）。
  */
-class DshToolWiringTest {
+class ToolWiringTest {
 
     @Test
-    fun `writing skill declares four dsh tools and passes contract guard`() {
+    fun `writing skill declares four read only tools and passes contract guard`() {
         val handle = QianyanDbFactory.open(JdbcSqliteDriver.IN_MEMORY)
         val app = ApplicationContainer.fromDriver(handle.driver, MockLLMGateway())
         try {
@@ -46,15 +46,15 @@ class DshToolWiringTest {
             val guard = SkillExecutionGuard(app.productTools, app.actionPolicy, app.contextEngine)
             val unregistered = guard.violations(CoreSkills.WRITING, null)
                 .filter { "未注册工具" in it }
-            assertTrue(unregistered.isEmpty(), "DSH 工具不得被判未注册：$unregistered")
+            assertTrue(unregistered.isEmpty(), "只读工具不得被判未注册：$unregistered")
         } finally {
             handle.driver.close()
         }
     }
 
     @Test
-    fun `writing run dispatches dsh tool phase and persists exactly one row`() {
-        val f = novelAgentFixture(dshAwareGateway())
+    fun `writing run dispatches tool phase and persists exactly one row`() {
+        val f = novelAgentFixture(readOnlyAwareGateway())
         try {
             val world = seedNovelWorld(f)
             f.app.storyState.saveCharacter(
@@ -97,15 +97,15 @@ class DshToolWiringTest {
         }
     }
 
-    /** 在既有路由网关前增加 DSH 分支：首轮请求工具，次轮给答案。 */
-    private fun dshAwareGateway(): LLMGateway {
+    /** 在既有路由网关前增加只读工具分支：首轮请求工具，次轮给答案。 */
+    private fun readOnlyAwareGateway(): LLMGateway {
         val base = routingGateway()
-        val dshCalls = AtomicInteger()
+        val readOnlyCalls = AtomicInteger()
         return object : LLMGateway {
             override fun chat(request: ProviderRequest): ProviderResponse {
                 val system = request.messages.firstOrNull { it.role == ChatRole.SYSTEM }?.content.orEmpty()
-                if ("DSH 写作助手" in system) {
-                    val body = if (dshCalls.getAndIncrement() == 0) {
+                if ("写作查证助手" in system) {
+                    val body = if (readOnlyCalls.getAndIncrement() == 0) {
                         """{"tool":"query_worldview","arguments":{"query":"沈"}}"""
                     } else {
                         """{"answer":"已查证：沈青梧是主角。"}"""

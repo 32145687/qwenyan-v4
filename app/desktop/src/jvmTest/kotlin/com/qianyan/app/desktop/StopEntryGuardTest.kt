@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
  * 钉住：运行中显示「停止」→ 点击 cancelCurrentRun() → 置灰「正在停止…」；
  * 运行必须携带取消令牌；终态后清空令牌。
  */
-class Dsh06StopEntryGuardTest {
+class StopEntryGuardTest {
 
     private val common = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/Common.kt").readText()
     private val page = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/pages/AgentPage.kt").readText()

@@ -212,7 +212,7 @@ internal fun approvedCommitGate(
 internal fun novelAgentWithRegistry(
     f: NovelAgentFixture,
     registry: SkillRegistry,
-    dshRuntimeProvider: ((ProjectId, NovelId) -> com.qianyan.application.usecase.dsh.DshRuntime?)? = null,
+    toolRuntimeProvider: ((ProjectId, NovelId) -> com.qianyan.application.usecase.agentruntime.ToolCallingRuntime?)? = null,
 ): NovelAgent = NovelAgent(
     projects = f.app.projects,
     chapters = f.app.chapters,
@@ -237,7 +237,7 @@ internal fun novelAgentWithRegistry(
     canonicalRead = f.app.canonicalRead,
     reader = f.app.writerUseCases,
     errorMapper = f.app.errorMapper,
-    dshRuntimeProvider = dshRuntimeProvider,
+    toolRuntimeProvider = toolRuntimeProvider,
 )
 
 internal fun countRows(handle: QianyanDbHandle, table: String): Long =
