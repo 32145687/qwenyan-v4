@@ -41,4 +41,20 @@ class DesktopUiPreferences(private val file: Path) {
         Files.newOutputStream(file).use { props.store(it, "Qianyan desktop UI preferences") }
         true
     }.getOrDefault(false)
+
+    /** BASE-CMP-1：长会话上下文压缩开关（默认**关**；缺键 / 损坏 → false = 既有行为逐字不变）。 */
+    fun readConversationCompaction(): Boolean = runCatching {
+        val props = Properties()
+        if (Files.exists(file)) Files.newInputStream(file).use { props.load(it) }
+        props.getProperty("conversation_compaction") == "true"
+    }.getOrDefault(false)
+
+    fun writeConversationCompaction(value: Boolean): Boolean = runCatching {
+        val props = Properties()
+        if (Files.exists(file)) Files.newInputStream(file).use { props.load(it) }
+        props.setProperty("conversation_compaction", value.toString())
+        file.parent?.let { Files.createDirectories(it) }
+        Files.newOutputStream(file).use { props.store(it, "Qianyan desktop UI preferences") }
+        true
+    }.getOrDefault(false)
 }

@@ -8,6 +8,7 @@ import com.qianyan.application.usecase.memory.MemoryUseCases
 import com.qianyan.application.usecase.novel.NovelUseCases
 import com.qianyan.application.usecase.project.ProjectUseCases
 import com.qianyan.application.usecase.session.AgentSessionUseCases
+import com.qianyan.application.usecase.session.ConversationCompactor
 import com.qianyan.application.usecase.session.ConversationUseCases
 import com.qianyan.application.usecase.session.AgentSessionStore
 import com.qianyan.application.usecase.agentruntime.ToolCallingRuntime
@@ -293,6 +294,15 @@ class ApplicationContainer(
     val eventBus: EventBus = EventBus().also { bus ->
         bus.subscribe(RuntimeEventMapper(activityRepository, toolCallLogRepository))
         bus.subscribe(ToolCallLogEventSubscriber(toolCallLogs))
+    }
+
+    /**
+     * BASE-CMP-1 · 长会话上下文压缩器（摘要瘦身层）：经 [analysisGateway] 摘要早期对话；
+     * 开关 [ConversationCompactor.enabled] 默认**关**（既有截断行为逐字不变），桌面设置
+     * 「对话」分组即时切换并落盘。摘要只进 prompt、内存缓存、不落库（零 schema）。
+     */
+    val conversationCompactor: ConversationCompactor by lazy {
+        ConversationCompactor(gateway = analysisGateway, model = analysisModel)
     }
 
     /**
@@ -864,6 +874,7 @@ class ApplicationContainer(
             errorMapper = errorMapper,
             decisionModel = decisionModelGateway,
             conversations = conversations,
+            conversationCompactor = conversationCompactor,
         )
 
     /** P11.3 Writer Agent：复用 AgentRuntime → LLMGateway，默认 Mock（模型经 seam 装配方注入）。 */
@@ -904,6 +915,7 @@ class ApplicationContainer(
             continuationResolver = continuationResolver,
             vocabularyRules = vocabularyRules,
             conversations = conversations,
+            conversationCompactor = conversationCompactor,
             errorMapper = errorMapper,
         )
 

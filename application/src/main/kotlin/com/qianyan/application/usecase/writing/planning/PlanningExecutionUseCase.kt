@@ -6,6 +6,7 @@ import com.qianyan.application.error.ErrorMapper
 import com.qianyan.application.usecase.UseCase
 import com.qianyan.application.usecase.context.ContextEngineUseCases
 import com.qianyan.application.usecase.project.ProjectUseCases
+import com.qianyan.application.usecase.session.ConversationCompactor
 import com.qianyan.application.usecase.session.ConversationPromptSection
 import com.qianyan.application.usecase.session.ConversationUseCases
 import com.qianyan.application.usecase.task.TaskManagerUseCases
@@ -54,6 +55,8 @@ class PlanningExecutionUseCase(
     private val decisionModel: com.qianyan.application.usecase.decision.DecisionModelGateway? = null,
     /** DSH-02：只读对话上下文取数（null = 不注入；读取失败降级为空，不阻断任务）。 */
     private val conversations: ConversationUseCases? = null,
+    /** BASE-CMP-1 · 可选摘要瘦身层（null / 未启用 = 既有截断行为逐字不变；失败自动回退）。 */
+    private val conversationCompactor: ConversationCompactor? = null,
 ) : UseCase(errorMapper) {
 
     /**
@@ -135,6 +138,7 @@ class PlanningExecutionUseCase(
             ConversationPromptSection.build(
                 useCases.listByNovel(novelId),
                 excludeContent = rawText.takeIf { it.isNotBlank() },
+                compactor = conversationCompactor,
             )
         }.onFailure {
             System.err.println("DSH-02: 读取对话上下文失败，降级为空: ${it.message}")

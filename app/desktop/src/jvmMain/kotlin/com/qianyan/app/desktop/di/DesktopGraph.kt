@@ -149,8 +149,16 @@ class DesktopGraph @JvmOverloads private constructor(
         // BASE-MCP-CLI：读取 mcp-servers.properties（缺省文件不存在 = 空配置 = 零行为变化），
         // 构造后注入（守卫测试钉死单一装配口字面量）；容器侧懒启动子进程（首次访问 mcpTools 才连）。
         container.mcpServers = com.qianyan.app.desktop.mcp.McpServersConfigLoader.load(appDir)
+        // BASE-CMP-1：长会话压缩开关（默认关 = 压缩层停用，既有行为逐字不变）；设置页即时切换。
+        container.conversationCompactor.enabled = readConversationCompaction()
         return container
     }
+
+    /** BASE-CMP-1 · 读取长会话压缩开关（缺键 = false）。 */
+    fun readConversationCompaction(): Boolean = uiPreferences.readConversationCompaction()
+
+    /** BASE-CMP-1 · 写入长会话压缩开关（唯一写入口；落盘失败不影响即时生效）。 */
+    fun writeConversationCompaction(value: Boolean): Boolean = uiPreferences.writeConversationCompaction(value)
 
     /**
      * 余额查询接缝：MOCK 与未配置 Key 的 Provider 返回 null（不构造请求、不触网）。
