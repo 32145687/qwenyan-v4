@@ -71,6 +71,22 @@ enum class TaskKind {
 }
 
 /**
+ * BASE-1 · 每任务执行预算（纯领域值对象，可序列化、确定性）。
+ *
+ * 只承载**时间上限**（当前真实需要的唯一维度，§10：不提前加入未来功能）；
+ * `null` 预算 = 无预算约束（既有行为，向后兼容）。
+ */
+@Serializable
+data class TaskBudget(
+    /** 执行时间上限（毫秒，必须 > 0）；超预算在执行边界视为一次失败（Worker 落 NON_RETRYABLE）。 */
+    val budgetMillis: Long,
+) {
+    init {
+        require(budgetMillis > 0) { "budgetMillis 必须 > 0（预算是上限，禁止 0 / 负值）" }
+    }
+}
+
+/**
  * 队列条目：**Task 的调度条目**（不是第二个 Task）。
  *
  * 生命周期由 Task 承载；本条目只回答"是否可被领取 / 谁领取了 / 重试到第几次"。
@@ -85,6 +101,8 @@ enum class TaskKind {
  * @param claimedBy Worker 标识（§8：最小 workerId，不建 WorkerSession / 状态机）。
  * @param claimedAt 领取时间（§25：lease 起点，供崩溃恢复判定过期）。
  * @param lastError 最近一次失败原因（可读文案；分类仍以 `AttemptErrorCategory` 为准）。
+ * @param parentId BASE-1 · 父 Task 的 task_id（子任务树；顶层任务为 `null`；插入后**不可变**）。
+ * @param budget BASE-1 · 每任务执行预算（`null` = 无预算；插入后**不可变**）。
  */
 @Serializable
 data class TaskQueueItem(
@@ -103,6 +121,8 @@ data class TaskQueueItem(
     val claimedBy: String? = null,
     val claimedAt: Instant? = null,
     val lastError: String? = null,
+    val parentId: TaskId? = null,
+    val budget: TaskBudget? = null,
 ) {
     /** 是否**当前**可被领取（调度资格判定：已入队 + 未暂停 + 未请求取消）。 */
     val isClaimable: Boolean

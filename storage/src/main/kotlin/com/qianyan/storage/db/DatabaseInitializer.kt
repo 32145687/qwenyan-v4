@@ -558,6 +558,25 @@ object DatabaseInitializer {
                 setVersion(driver, QianyanDb.Schema.version)
             }
         }
+        // BASE-1 · TaskQueueItem 加列（additive，**不走 .sqm / 不改 user_version**——按 BASE-1 提示词
+        // §三.2「能不改 user_version 则优先」）：parent_id（子任务树，逻辑外键 → Task.task_id）+
+        // budget_millis（每任务执行预算，NULL = 无预算）。
+        //  - 全新库：Schema.create 依 TaskQueue.sq 最新形态直接建出两列，此守卫跳过；
+        //  - 旧库：经上方分支链迁移后此守卫幂等补列（列存在即跳过，可重复执行自愈）；
+        //  - Schema.version / PRAGMA user_version 均保持不变（迁移测试与版本簿记零影响）；
+        //  - 旧行两列 = NULL（列此前从未持久化，无需回填）。
+        if (tableExists(driver, "TaskQueueItem") &&
+            (!columnExists(driver, "TaskQueueItem", "parent_id") || !columnExists(driver, "TaskQueueItem", "budget_millis"))
+        ) {
+            withTransaction(driver) {
+                if (!columnExists(driver, "TaskQueueItem", "parent_id")) {
+                    driver.execute(null, "ALTER TABLE TaskQueueItem ADD COLUMN parent_id TEXT", 0)
+                }
+                if (!columnExists(driver, "TaskQueueItem", "budget_millis")) {
+                    driver.execute(null, "ALTER TABLE TaskQueueItem ADD COLUMN budget_millis INTEGER", 0)
+                }
+            }
+        }
         GUARD_DDL.forEach { driver.execute(null, it, 0) }
         // A-36：VocabularyEntry 归属守卫仅在表存在时安装（旧库 / 部分迁移夹具可能尚无该表）。
         if (tableExists(driver, "VocabularyEntry")) {

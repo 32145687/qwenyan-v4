@@ -33,6 +33,8 @@ class SqliteTaskQueueRepository(
                     claimed_by = row.claimed_by,
                     claimed_at = row.claimed_at,
                     last_error = row.last_error,
+                    parent_id = row.parent_id,
+                    budget_millis = row.budget_millis,
                 )
             }.onFailure { throw mapWriteError(it) }
         }
@@ -48,6 +50,11 @@ class SqliteTaskQueueRepository(
 
     override fun listByProject(projectId: ProjectId): List<TaskQueueItem> =
         db.taskQueueQueries.listTaskQueueItemsByProject(projectId.value).executeAsList()
+            .map { StorageMappers.dbTaskQueueItem(it) }
+
+    /** BASE-1 子任务树：按 parent_id 反查直接子任务条目（排序由上层决定）。 */
+    override fun listByParent(parentTaskId: TaskId): List<TaskQueueItem> =
+        db.taskQueueQueries.listTaskQueueItemsByParent(parentTaskId.value).executeAsList()
             .map { StorageMappers.dbTaskQueueItem(it) }
 
     /**

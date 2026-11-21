@@ -1482,6 +1482,8 @@ internal object StorageMappers {
         claimed_by = item.claimedBy,
         claimed_at = item.claimedAt?.toEpochMillis(),
         last_error = item.lastError,
+        parent_id = item.parentId?.value,
+        budget_millis = item.budget?.budgetMillis,
     )
 
     fun dbTaskQueueItem(row: DbTaskQueueItem): com.qianyan.model.taskqueue.TaskQueueItem =
@@ -1501,5 +1503,7 @@ internal object StorageMappers {
             claimedBy = row.claimed_by,
             claimedAt = row.claimed_at?.let { epochMillisToInstant(it) },
             lastError = row.last_error,
+            parentId = row.parent_id?.let { com.qianyan.model.TaskId(it) },
+            budget = row.budget_millis?.let { com.qianyan.model.taskqueue.TaskBudget(it) },
         )
 }

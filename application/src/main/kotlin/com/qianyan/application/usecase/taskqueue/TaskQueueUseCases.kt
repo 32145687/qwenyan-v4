@@ -10,6 +10,7 @@ import com.qianyan.model.TaskId
 import com.qianyan.model.task.Task
 import com.qianyan.model.task.TaskStatus
 import com.qianyan.model.taskqueue.TaskKind
+import com.qianyan.model.taskqueue.TaskBudget
 import com.qianyan.model.taskqueue.TaskPriority
 import com.qianyan.model.taskqueue.TaskQueueErrorCodes
 import com.qianyan.model.taskqueue.TaskQueueItem
@@ -90,6 +91,9 @@ class TaskQueueUseCases(
      *
      * @param projectId 声明的 Project 归属（领取按此隔离，§28 J）。
      * @param kind 调度键（决定由哪个既有能力执行，§10）。
+     * @param parentId BASE-1 · 父 Task 的 task_id（子任务树；`null` = 顶层任务，既有调用零变化）。
+     *   非 null 时父 Task 必须已存在（不存在 → EntityNotFound），且不得指向自身（禁止自环）。
+     * @param budget BASE-1 · 每任务执行预算（`null` = 无预算，既有调用零变化）。
      */
     fun enqueue(
         taskId: TaskId,
@@ -97,8 +101,14 @@ class TaskQueueUseCases(
         kind: TaskKind,
         priority: TaskPriority = TaskPriority.NORMAL,
         maxAttempts: Int = TaskQueueItem.DEFAULT_MAX_ATTEMPTS,
+        parentId: TaskId? = null,
+        budget: TaskBudget? = null,
     ): TaskQueueItem {
         require(maxAttempts >= 1) { "maxAttempts 必须 >= 1（有限重试，禁止无限 retry）" }
+        if (parentId != null) {
+            require(parentId != taskId) { "parentId 不能指向自身（子任务树禁止自环）: ${taskId.value}" }
+            requireTask(parentId)
+        }
         val task = requireTask(taskId)
         if (task.status != TaskStatus.PENDING) {
             throw notClaimable(taskId, "Task 状态为 ${task.status}，只有 PENDING 可入队")
@@ -117,6 +127,8 @@ class TaskQueueUseCases(
             availableAt = now,
             attempt = 0,
             maxAttempts = maxAttempts,
+            parentId = parentId,
+            budget = budget,
         )
         guard { queue.insert(item) }
         return item
@@ -254,8 +266,33 @@ class TaskQueueUseCases(
     /**
      * 取消：QUEUED ⇒ 立即 CANCELLED（Task 经既有状态机 + 出队）；
      * CLAIMED ⇒ 只置"已请求取消"，由 Worker 在执行边界经 [convergeCancellation] 收敛。
+     *
+     * BASE-1 子任务树扩展：取消自身后**级联取消全部直接/间接子任务**（递归）——
+     * QUEUED 子任务立即取消、CLAIMED 子任务置 `cancelRequested`（由 Worker 执行边界收敛）；
+     * 已 CANCELLED / COMPLETED / FAILED 的子任务跳过（幂等，best-effort，不回滚终态）。
+     * 返回值仍为**自身**的处置（既有调用零变化）；子任务级联结果可用 [cancelChildren] 单独查询。
      */
     fun cancel(taskId: TaskId): TaskCancelDisposition {
+        val disposition = cancelSelf(taskId)
+        cascadeCancelChildren(taskId, visited = mutableSetOf(taskId))
+        return disposition
+    }
+
+    /**
+     * BASE-1 · 级联取消 [parentTaskId] 的全部直接/间接子任务（**不含**父任务自身；
+     * 父任务自身的取消经 [cancel]）。
+     *
+     * @return 子任务 → 处置（QUEUED 子 = CANCELLED；CLAIMED 子 = CANCELLATION_REQUESTED；
+     *   已终态的子任务跳过、不入结果）。确定性：子任务按 taskId 字典序处理。
+     *   环路防护：visited 去重（自环在 [enqueue] 已拒绝，跨层环在此兜底终止）。
+     */
+    fun cancelChildren(parentTaskId: TaskId): Map<TaskId, TaskCancelDisposition> {
+        requireTask(parentTaskId)
+        return cascadeCancelChildren(parentTaskId, visited = mutableSetOf(parentTaskId))
+    }
+
+    /** 既有取消语义（§17）：仅处置 taskId 自身，不级联。 */
+    private fun cancelSelf(taskId: TaskId): TaskCancelDisposition {
         val task = requireTask(taskId)
         if (task.status == TaskStatus.CANCELLED) throw cancelled(taskId)
         val item = guard { queue.getByTask(taskId) }
@@ -275,6 +312,27 @@ class TaskQueueUseCases(
                 TaskCancelDisposition.CANCELLATION_REQUESTED
             }
         }
+    }
+
+    /** BASE-1 级联：递归取消直接子任务并下探间接子任务（确定性顺序 + 环路防护）。 */
+    private fun cascadeCancelChildren(
+        parentTaskId: TaskId,
+        visited: MutableSet<TaskId>,
+    ): Map<TaskId, TaskCancelDisposition> {
+        val outcomes = LinkedHashMap<TaskId, TaskCancelDisposition>()
+        val children = guard { queue.listByParent(parentTaskId) }.sortedBy { it.taskId.value }
+        for (child in children) {
+            val childId = child.taskId
+            if (!visited.add(childId)) continue // 环路 / 重复防护（已处理过的子树不再下探）
+            // 终态子任务跳过取消（幂等），但仍下探其子树（如 COMPLETED 子任务下仍有排队孙任务）。
+            // 子任务 Task 必然存在：队列条目带 FK(task_id) → Task，孤儿条目不可出现。
+            val childTask = guard { taskManager.findById(childId) }
+            if (childTask.status != TaskStatus.CANCELLED) {
+                outcomes[childId] = cancelSelf(childId)
+            }
+            outcomes.putAll(cascadeCancelChildren(childId, visited))
+        }
+        return outcomes
     }
 
     /** 执行边界收敛：把"已请求取消"的领取中条目真正落为 CANCELLED（Task 经既有状态机 + 出队）。 */
@@ -354,6 +412,24 @@ class TaskQueueUseCases(
         }
         return recovered
     }
+
+    /**
+     * BASE-2 · 启动恢复入口（接入 desktop 启动生命周期；策略 = **续跑**，见下）。
+     *
+     * 进程被杀重启后，回收 **lease 过期**的领取中条目，使其回到可被既有领取机制处理的状态：
+     *  - 未请求取消 ⇒ 回 QUEUED（释放 claim、更新 availableAt）——**续跑**：可恢复工作不因崩溃丢弃，
+     *    恢复后交既有 claimNext / Worker 领取，**不自动 drain**（不改调度时机）；
+     *  - 已请求取消 ⇒ 收敛 CANCELLED 并出队（领取者已消失，无法再经执行边界收敛）。
+     *
+     * 复用既有 [recoverExpiredLeases]（零生产调用方 → 本入口为其启动生命周期接线），行为逐字不变；
+     * **幂等**：回收后条目不再处于 CLAIMED 过期态，同一容器 / 重启后重复调用第二次回收数 = 0，
+     * 状态无双重变更、恢复不计失败次数（attempt 不变）。策略判定在应用层，desktop 只调本入口。
+     *
+     * @return 被回收的条目数（重复启动第二次应为 0）。
+     */
+    @Synchronized
+    fun recoverOnStartup(now: Instant = this.now(), leaseMillis: Long = DEFAULT_LEASE_MILLIS): Int =
+        recoverExpiredLeases(now, leaseMillis)
 
     /* ---------------- internals ---------------- */
 

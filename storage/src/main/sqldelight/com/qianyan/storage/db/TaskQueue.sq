@@ -30,6 +30,11 @@ CREATE TABLE TaskQueueItem (
     claimed_by        TEXT,                        -- Worker 标识（最小 workerId，§8）
     claimed_at        INTEGER,                     -- 领取时间（lease 起点，§25）
     last_error        TEXT,                        -- 最近失败原因（可读文案）
+    -- BASE-1（additive 加列，**无 .sqm / 不改 user_version**：全新库由 Schema.create 直接建出；
+    -- 旧库由 DatabaseInitializer 的 columnExists 守卫幂等 ALTER 补列。旧行两列 = NULL，列此前从未持久化，无需回填）：
+    parent_id         TEXT,                        -- 子任务树：父 Task 的 task_id（逻辑外键 → Task(task_id)；顶层任务 NULL；
+                                                   -- ALTER TABLE ADD COLUMN 无法附加 FK 子句，引用完整性由应用层保证）
+    budget_millis     INTEGER,                     -- 每任务执行预算：时间上限（毫秒，> 0；NULL = 无预算）
     UNIQUE (task_id),
     FOREIGN KEY (task_id) REFERENCES Task(task_id)
 );
@@ -40,10 +45,10 @@ CREATE INDEX idx_task_queue_claim ON TaskQueueItem(project_id, status, paused, a
 insertTaskQueueItem:
 INSERT INTO TaskQueueItem(queue_item_id, task_id, project_id, kind, priority, status,
                           queued_at, available_at, attempt, max_attempts, paused, cancel_requested,
-                          claimed_by, claimed_at, last_error)
+                          claimed_by, claimed_at, last_error, parent_id, budget_millis)
 VALUES (:queue_item_id, :task_id, :project_id, :kind, :priority, :status,
         :queued_at, :available_at, :attempt, :max_attempts, :paused, :cancel_requested,
-        :claimed_by, :claimed_at, :last_error);
+        :claimed_by, :claimed_at, :last_error, :parent_id, :budget_millis);
 
 getTaskQueueItemById:
 SELECT * FROM TaskQueueItem WHERE queue_item_id = :queue_item_id;
@@ -53,6 +58,10 @@ SELECT * FROM TaskQueueItem WHERE task_id = :task_id;
 
 listTaskQueueItemsByProject:
 SELECT * FROM TaskQueueItem WHERE project_id = :project_id;
+
+-- BASE-1 子任务树：直接子任务条目（按 parent_id 反查；递归级联由上层 UseCases 完成）。
+listTaskQueueItemsByParent:
+SELECT * FROM TaskQueueItem WHERE parent_id = :parent_id;
 
 -- **原子**领取：仅当仍处于 QUEUED 且未暂停时成功（否则 0 行受影响 ⇒ 不覆盖他人 claim，§7 / §27）。
 claimTaskQueueItem:

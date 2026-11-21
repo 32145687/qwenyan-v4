@@ -31,6 +31,12 @@ interface TaskQueueRepository {
     fun listByProject(projectId: ProjectId): List<TaskQueueItem>
 
     /**
+     * BASE-1 子任务树：[parentTaskId] 的**直接**子任务调度条目（按 `parent_id` 反查）。
+     * 递归级联（直接/间接子任务）由上层 UseCases 完成；无子任务返回空列表。
+     */
+    fun listByParent(parentTaskId: TaskId): List<TaskQueueItem>
+
+    /**
      * **原子**领取：仅当条目仍为 QUEUED 且未暂停时置为 CLAIMED 并记录 worker / lease。
      *
      * @return 领取成功返回最新条目；若已被他人领取 / 已暂停 / 不存在则返回 null。
