@@ -145,7 +145,11 @@ class DesktopGraph @JvmOverloads private constructor(
             modelId = configuration.model?.id ?: modelId(),
         )
         val retrying = RetryingAssembler(delegate = recording, retry = RetryConfig())
-        return ApplicationContainer.fromDriver(handle.driver, retrying, configuration)
+        val container = ApplicationContainer.fromDriver(handle.driver, retrying, configuration)
+        // BASE-MCP-CLI：读取 mcp-servers.properties（缺省文件不存在 = 空配置 = 零行为变化），
+        // 构造后注入（守卫测试钉死单一装配口字面量）；容器侧懒启动子进程（首次访问 mcpTools 才连）。
+        container.mcpServers = com.qianyan.app.desktop.mcp.McpServersConfigLoader.load(appDir)
+        return container
     }
 
     /**

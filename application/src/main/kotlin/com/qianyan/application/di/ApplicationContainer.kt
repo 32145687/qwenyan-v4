@@ -9,13 +9,16 @@ import com.qianyan.application.usecase.novel.NovelUseCases
 import com.qianyan.application.usecase.project.ProjectUseCases
 import com.qianyan.application.usecase.session.AgentSessionUseCases
 import com.qianyan.application.usecase.session.ConversationUseCases
-import com.qianyan.application.usecase.session.DshSessionStore
-import com.qianyan.application.usecase.dsh.DshRuntime
-import com.qianyan.application.usecase.dsh.DshToolCallingRuntime
-import com.qianyan.application.usecase.dsh.DshToolLoop
-import com.qianyan.application.usecase.dsh.RuntimeEventMapper
-import com.qianyan.application.usecase.tool.DshToolBridge
-import com.qianyan.application.usecase.tool.DshToolReader
+import com.qianyan.application.usecase.session.AgentSessionStore
+import com.qianyan.application.usecase.agentruntime.ToolCallingRuntime
+import com.qianyan.application.usecase.agentruntime.ToolLoop
+import com.qianyan.application.usecase.agentruntime.EventBus
+import com.qianyan.application.usecase.agentruntime.RuntimeEventMapper
+import com.qianyan.application.usecase.agentruntime.ToolCallLogEventSubscriber
+import com.qianyan.application.usecase.tool.ReadOnlyToolBridge
+import com.qianyan.application.usecase.mcpclient.McpClientConfig
+import com.qianyan.application.usecase.mcpclient.McpToolSet
+import com.qianyan.application.usecase.tool.ReadOnlyToolReader
 import com.qianyan.model.NovelId
 import com.qianyan.model.ProjectId
 import com.qianyan.application.usecase.log.ActivityUseCases
@@ -220,8 +223,14 @@ class ApplicationContainer(
     private val analysisGateway: LLMGateway,
     private val analysisModel: ModelProfile = ModelProfile.MOCK,
     private val txtPipeline: TxtPipeline = TxtPipeline(),
-    /** DSH-10B：DSH 真实工具 Runtime 开关（默认启用；关闭后 [dshRuntime] 返回 null，既有路径零注册）。 */
-    private val dshRuntimeEnabled: Boolean = true,
+    /** DSH-10B：真实工具 Runtime 开关（默认启用；关闭后 [toolRuntime] 返回 null，既有路径零注册）。 */
+    private val toolRuntimeEnabled: Boolean = true,
+    /**
+     * BASE-MCP-CLI · 第三方 MCP server 配置（生态入口）：非空时远端工具经白名单门注册进
+     * agent-loop 工具链（[toolRuntime] 的 registry 与 [mcpTools]）；缺省空 = 零行为变化。
+     * 可变注入点：装配方（desktop）在构造后、首次访问 [mcpTools] 前赋值（守卫测试钉死装配口字面量）。
+     */
+    var mcpServers: McpClientConfig = McpClientConfig(),
 ) {
 
     val errorMapper: ErrorMapper = ErrorMapper
@@ -275,6 +284,18 @@ class ApplicationContainer(
         get() = ToolCallLogUseCases(activityRepository, toolCallLogRepository, errorMapper)
 
     /**
+     * BASE-3 · 应用层 EventBus（唯一事件出口；单进程内存、同步有序、线程安全）。
+     *
+     * 订阅方：RuntimeEventMapper（工具运行时事件 → 既有 Activity / ToolCallLog）、
+     * ToolCallLogEventSubscriber（Product Tool 调用生命周期 → 既有 ToolCallLog）。
+     * 暴露 getter 供后续 MCP-SRV 等只读出口复用；不引入外部进程 / 消息中间件。
+     */
+    val eventBus: EventBus = EventBus().also { bus ->
+        bus.subscribe(RuntimeEventMapper(activityRepository, toolCallLogRepository))
+        bus.subscribe(ToolCallLogEventSubscriber(toolCallLogs))
+    }
+
+    /**
      * I5 · 只读 Product Tool 调度入口（Novel Agent 读取项目的统一接口）。
      *
      * 只注册**只读**工具（READ / SEARCH），不注册任何写能力；执行经既有 `ToolRegistry` / `ToolExecutor`，
@@ -287,6 +308,7 @@ class ApplicationContainer(
             activities = activities,
             toolCallLogs = toolCallLogs,
             actionPolicy = actionPolicy,
+            eventBus = eventBus,
         )
 
     /** Phase 2 · World Model 读侧用例（§11.5：Resolver → 读侧契约 → Tool / Context 消费；只读）。 */
@@ -294,37 +316,48 @@ class ApplicationContainer(
         get() = WorldModelReadUseCases(novels, storyWorldContextResolver, errorMapper)
 
     /**
-     * DSH-10 · 按项目/作品装配真实工具调用 Runtime（Session → Activity → DshToolLoop → 事件映射）。
+     * DSH-10 · 按项目/作品装配真实工具调用 Runtime（Session → Activity → ToolLoop → 事件映射）。
      *
      * 只做装配与只读暴露：不改变既有 UI / 写作 / 规划行为；关闭（默认）返回 null。
      * 项目锚必须由调用方提供（Runtime 契约本身不含小说概念），因此这里是**工厂**而非固定属性。
      * 工具集由运行时按 `RuntimeTask.allowedTools ∩ 四件白名单` 决定；空集不广播（A-25）。
      */
-    fun dshRuntime(
+    fun toolRuntime(
         projectId: ProjectId,
         novelId: NovelId,
         finishSession: Boolean = true,
-    ): DshRuntime? {
-        if (!dshRuntimeEnabled) return null
-        val reader = DshToolReader(
+    ): ToolCallingRuntime? {
+        if (!toolRuntimeEnabled) return null
+        val reader = ReadOnlyToolReader(
             novels = novels,
             projects = projects,
             chapters = chapters,
             writer = writerUseCases,
             worldRead = worldModelRead,
         )
-        return DshToolCallingRuntime(
-            store = DshSessionStore(agentSessionRepository),
+        return ToolCallingRuntime(
+            store = AgentSessionStore(agentSessionRepository),
             activities = activities,
             projectId = projectId,
             novelId = novelId,
             loopFactory = { scope ->
-                val registry = DshToolBridge(reader, scope).registry(DshToolBridge.DSH_TOOL_NAMES.toList())
-                DshToolLoop(analysisGateway, registry, analysisModel)
+                val registry = ReadOnlyToolBridge(reader, scope).registry(ReadOnlyToolBridge.READ_ONLY_TOOL_NAMES.toList())
+                // BASE-MCP-CLI：配置非空时把白名单内的 MCP 远端工具并入同一 agent-loop 工具链
+                //（空配置 = mcpTools 为空 = registry 与既有行为逐字一致）。
+                if (mcpTools.isNotEmpty()) mcpTools.forEach { registry.register(it) }
+                ToolLoop(analysisGateway, registry, analysisModel)
             },
-            mapper = RuntimeEventMapper(activityRepository, toolCallLogRepository),
+            events = eventBus,
             finishSession = finishSession,
         )
+    }
+
+    /**
+     * BASE-MCP-CLI · 白名单内 MCP 远端工具（懒加载：首次访问才启动子进程并握手；
+     * 空配置 = 不创建任何进程）。server 级失败 = 空贡献 + 可读原因（见 [McpToolSet.failures]）。
+     */
+    val mcpTools: List<com.qianyan.agent.tool.Tool> by lazy {
+        if (mcpServers.isEmpty) emptyList() else McpToolSet(mcpServers).tools
     }
 
     /**
@@ -504,7 +537,7 @@ class ApplicationContainer(
         contextPackStore = contextPackStore,
         errorMapper = errorMapper,
         // DSH-10B：工具阶段只收口自己的 Activity，不提前终态化编排层会话。
-        dshRuntimeProvider = { projectId, novelId -> dshRuntime(projectId, novelId, finishSession = false) },
+        toolRuntimeProvider = { projectId, novelId -> toolRuntime(projectId, novelId, finishSession = false) },
     )
 
     /** D-35 · 显式收敛评审轮：仅对已 Commit 的 Artifact 启动一次只读 CharacterConsistency 第二轮。 */
