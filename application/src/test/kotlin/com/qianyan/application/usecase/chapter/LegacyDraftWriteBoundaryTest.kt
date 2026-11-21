@@ -56,6 +56,7 @@ class LegacyDraftWriteBoundaryTest {
         ":runtime" to listOf("runtime/src/main/kotlin"),
         ":app:android" to listOf("app/android/src/main/java"),
         ":app:desktop" to listOf("app/desktop/src/jvmMain/kotlin"),
+        ":mcp-server" to listOf("mcp-server/src/main/kotlin"),
     )
 
     /** 仅测试、无生产源码声明的模块；新增模块必须显式加入扫描或豁免清单。 */
