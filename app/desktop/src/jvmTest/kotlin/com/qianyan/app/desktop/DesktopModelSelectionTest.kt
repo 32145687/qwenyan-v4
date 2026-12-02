@@ -148,12 +148,12 @@ class DesktopModelSelectionTest {
 
     @Test
     fun `reasoning third level shape differs by provider`() {
-        assertEquals(listOf("none", "low", "high", "max"), reasoningChoices(ProviderType.DEEPSEEK).map { it.label })
+        assertEquals(listOf("关闭", "低", "高", "最高"), reasoningChoices(ProviderType.DEEPSEEK).map { it.label })
         assertEquals(
             listOf(ReasoningEffort.NONE, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
             reasoningChoices(ProviderType.DEEPSEEK).map { it.effort },
         )
-        assertEquals(listOf("关", "开"), reasoningChoices(ProviderType.MIMO).map { it.label })
+        assertEquals(listOf("关闭", "开启"), reasoningChoices(ProviderType.MIMO).map { it.label })
         assertTrue(reasoningChoices(ProviderType.MOCK).isEmpty(), "离线示意不提供思考档位")
         assertEquals("离线示意模型不提供思考能力，不会发送思考参数", reasoningNote(ProviderType.MOCK))
         assertNull(reasoningNote(ProviderType.DEEPSEEK))

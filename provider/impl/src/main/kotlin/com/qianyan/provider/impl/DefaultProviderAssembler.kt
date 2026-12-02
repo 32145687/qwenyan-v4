@@ -7,6 +7,7 @@ import com.qianyan.provider.ProviderConfiguration
 import com.qianyan.provider.ProviderCredentialStore
 import com.qianyan.provider.ProviderException
 import com.qianyan.provider.ProviderType
+import com.qianyan.provider.customProviderCredentialKey
 import com.qianyan.provider.impl.transport.JdkLlmHttpClient
 import com.qianyan.provider.impl.transport.LlmHttpClient
 
@@ -51,6 +52,20 @@ class DefaultProviderAssembler(
                 reasoningEffort = config.reasoningEffort,
             )
         }
+
+        ProviderType.CUSTOM -> {
+            val id = config.customProviderId?.takeIf { it.isNotBlank() }
+                ?: throw ProviderException.CredentialMissing("自定义供应商未指定")
+            val apiKey = requireCredential(customProviderCredentialKey(id))
+            val baseUrl = config.baseUrl?.takeIf { it.isNotBlank() }
+                ?: throw ProviderException.CredentialMissing("自定义供应商 Base URL 未配置")
+            OpenAiCompatibleLLMGateway(
+                apiKey = apiKey,
+                client = client,
+                baseUrl = baseUrl,
+                wireModel = config.model?.id ?: "",
+            )
+        }
     }
 
     override fun validate(config: ProviderConfiguration): List<String> = buildList {
@@ -60,13 +75,26 @@ class DefaultProviderAssembler(
                 if (credentials.getApiKey(config.provider).isNullOrBlank()) {
                     add("${config.provider} API key 未配置（credential missing）")
                 }
+
+            ProviderType.CUSTOM -> {
+                val id = config.customProviderId
+                when {
+                    id.isNullOrBlank() -> add("自定义供应商未指定")
+                    credentials.getApiKey(customProviderCredentialKey(id)).isNullOrBlank() ->
+                        add("自定义供应商 API key 未配置")
+                }
+                if (config.baseUrl.isNullOrBlank()) add("自定义供应商 Base URL 未配置")
+                if (config.model?.id.isNullOrBlank()) add("自定义供应商未选择模型")
+            }
         }
     }
 
     /** 需要 credential 的 Provider 缺 key → 配置期快速失败（不进入 HTTP；detail 不含 key 内容）。 */
-    private fun requireCredential(provider: ProviderType): String =
-        credentials.getApiKey(provider)?.takeIf { it.isNotBlank() }
-            ?: throw ProviderException.CredentialMissing("${provider} API key 未配置")
+    private fun requireCredential(provider: ProviderType): String = requireCredential(provider.name)
+
+    private fun requireCredential(key: String): String =
+        credentials.getApiKey(key)?.takeIf { it.isNotBlank() }
+            ?: throw ProviderException.CredentialMissing("$key API key 未配置")
 
     private companion object {
         const val DEEPSEEK_BASE_URL = "https://api.deepseek.com"

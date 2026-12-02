@@ -77,7 +77,7 @@ class McpConfigLoadTest {
             "配置必须在构造后注入容器（容器侧懒启动子进程）",
         )
         assertTrue(
-            "ApplicationContainer.fromDriver(handle.driver, retrying, configuration)" in graph,
+            "ApplicationContainer.fromDriver(handle.driver, policyAssembler, configuration)" in graph,
             "既有单一装配口字面量保持不变（UsageWiringGuardTest 既有断言零回退）",
         )
     }

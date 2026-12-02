@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -252,6 +252,9 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
     /** 与 [settingsSection] 一同消费的目标厂商（预选 AI Provider 页的厂商分段）；null = 当前生效 Provider。 */
     var settingsProvider by mutableStateOf<ProviderType?>(null)
 
+    /** 与 [settingsSection] 一同消费的目标自定义供应商 id（桌面添加的供应商）；null = 当前/首个。 */
+    var settingsCustomProviderId by mutableStateOf<String?>(null)
+
     /** 新建作品弹窗（顶部项目切换与命令面板共用同一入口）。 */
     var createNovelOpen by mutableStateOf(false)
 
@@ -386,13 +389,18 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
      * [provider] 只对 AI Provider 分区生效：用来预选用户刚点的厂商。
      * 沿用旧弹窗的 busy 守卫——任务进行中不改配置，只提示等待；被拒时两个字段都不留残留。
      */
-    fun openSettingsSection(section: String, provider: ProviderType? = null) {
+    fun openSettingsSection(
+        section: String,
+        provider: ProviderType? = null,
+        customProviderId: String? = null,
+    ) {
         if (busy) {
             toast("任务进行中，请等待完成后再修改模型配置")
             return
         }
         settingsSection = section
         settingsProvider = provider
+        settingsCustomProviderId = customProviderId
         settingsOpen = true
     }
 
@@ -406,6 +414,7 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
         provider: ProviderType,
         modelId: String? = null,
         reasoningEffort: ReasoningEffort? = null,
+        customProviderId: String? = null,
     ): Boolean {
         if (busy) {
             toast("任务进行中，暂时不能切换模型")
@@ -422,18 +431,46 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
             toast(PENDING_GATE_SWITCH_BLOCKED_MESSAGE)
             return false
         }
-        if (provider != ProviderType.MOCK && !graph.isConfigured(provider)) {
+        val targetCustomId = if (provider == ProviderType.CUSTOM) {
+            customProviderId ?: graph.customProviderId.value
+        } else {
+            null
+        }
+        if (provider == ProviderType.CUSTOM) {
+            val custom = graph.customProvider(targetCustomId)
+            if (custom == null) {
+                toast("自定义供应商不存在或已被删除")
+                return false
+            }
+            if (!graph.isCustomConfigured(custom.id)) {
+                openSettingsSection(SETTINGS_PROVIDER_SECTION, provider, custom.id)
+                toast("请先配置 ${custom.name} 的 API Key")
+                return false
+            }
+        } else if (provider != ProviderType.MOCK && !graph.isConfigured(provider)) {
             // 未配置 Key 要落在「AI Provider」（Key 录入处），并预选本次所点的厂商
             openSettingsSection(SETTINGS_PROVIDER_SECTION, provider)
             toast("请先配置 ${providerLabel(provider)} 的 API Key")
             return false
         }
-        val targetModel = modelId ?: if (provider == graph.provider.value) {
-            graph.modelId()
-        } else {
-            graph.customModels(provider).firstOrNull()?.modelId ?: graph.defaultModelId(provider)
+        val targetModel = when {
+            modelId != null -> modelId
+            provider == graph.provider.value -> graph.modelId()
+            provider == ProviderType.CUSTOM ->
+                graph.customProvider(targetCustomId)?.models?.firstOrNull { it.enabled }?.modelId ?: ""
+            else -> graph.customModels(provider).firstOrNull()?.modelId ?: graph.defaultModelId(provider)
         }
-        return graph.saveProviderConfig(provider, modelId = targetModel, reasoningEffort = reasoningEffort)
+        if (targetModel.isBlank()) {
+            toast("该供应商还没有可用模型，请先在设置中添加")
+            openSettingsSection(SETTINGS_PROVIDER_SECTION, provider, targetCustomId)
+            return false
+        }
+        return graph.saveProviderConfig(
+            provider,
+            modelId = targetModel,
+            reasoningEffort = reasoningEffort,
+            customProviderId = targetCustomId,
+        )
     }
 
     /** 后台执行 + 统一错误提示（ApplicationError → 用户语言）。 */
@@ -923,6 +960,7 @@ fun providerLabel(type: ProviderType): String = when (type) {
     ProviderType.MOCK -> "离线示意"
     ProviderType.DEEPSEEK -> "DeepSeek"
     ProviderType.MIMO -> "MiMo"
+    ProviderType.CUSTOM -> "自定义供应商"
 }
 
 /** 1px 水平分隔线（层次靠线与留白，不靠阴影）。 */
@@ -967,19 +1005,26 @@ fun PageHeader(
     meta: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val palette = QianyanTheme.palette
     Row(
-        Modifier.fillMaxWidth().padding(start = QianyanDimens.PageX, end = QianyanDimens.PageX, top = 24.dp, bottom = 18.dp),
+        Modifier.fillMaxWidth().padding(start = QianyanDimens.PageX, end = QianyanDimens.PageX, top = 20.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             title,
             style = MaterialTheme.typography.displaySmall,
-            color = QianyanTheme.palette.text,
+            color = palette.text,
             maxLines = 1,
         )
         if (meta != null) {
-            Spacer(Modifier.width(12.dp))
-            Text(meta, style = QianyanCodeStyle, color = QianyanTheme.palette.text3, maxLines = 1)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(QianyanShapes.pill))
+                    .background(palette.soft)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(meta, style = MaterialTheme.typography.labelSmall, color = palette.text3, maxLines = 1)
+            }
         }
         Spacer(Modifier.weight(1f))
         actions()
@@ -1096,7 +1141,7 @@ fun FieldRow(label: String, value: String, mono: Boolean = false, labelWidth: Dp
     }
 }
 
-/* ---------------- 页内 Tab（下划线式；宽度 = 标签自身宽度） ---------------- */
+/* ---------------- 页内 Tab（圆角选中底；宽度 = 标签自身内容） ---------------- */
 
 @Composable
 fun QianyanTabs(
@@ -1108,30 +1153,30 @@ fun QianyanTabs(
     val palette = QianyanTheme.palette
     Row(
         modifier.fillMaxWidth().background(palette.bg)
-            .padding(start = QianyanDimens.PageX, end = QianyanDimens.PageX, top = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(22.dp),
+            .padding(start = QianyanDimens.PageX, end = QianyanDimens.PageX, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         tabs.forEachIndexed { index, label ->
             val on = index == selected
             val source = remember { MutableInteractionSource() }
             val hovered by source.collectIsHoveredAsState()
-            // 下划线宽度 = 标签自身宽度（IntrinsicSize.Max），否则 fillMaxWidth 会吞掉整行
-            Column(
-                Modifier.clickable(interactionSource = source, indication = null) { onSelect(index) }.width(IntrinsicSize.Max),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                    color = if (on || hovered) palette.text else palette.text3,
-                    modifier = Modifier.padding(vertical = 9.dp),
-                )
-                Box(
-                    Modifier.fillMaxWidth().height(2.dp)
-                        .background(if (on) palette.accent else Color.Transparent),
-                )
-            }
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                color = if (on) palette.accent else if (hovered) palette.text else palette.text2,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(QianyanShapes.r))
+                    .background(
+                        when {
+                            on -> palette.selection
+                            hovered -> palette.hover
+                            else -> Color.Transparent
+                        },
+                    )
+                    .clickable(interactionSource = source, indication = null) { onSelect(index) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            )
         }
     }
     HLine()
@@ -1198,6 +1243,7 @@ fun ListRow(
     selected: Boolean = false,
     horizontalPadding: Dp = QianyanDimens.PageX,
     onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = QianyanTheme.palette
@@ -1228,6 +1274,10 @@ fun ListRow(
             .padding(horizontal = 9.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(9.dp))
+        }
         if (index != null) {
             Text(
                 index,
@@ -1384,7 +1434,7 @@ fun QuietField(
             visualTransformation = visualTransformation,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (singleLine) Modifier.height(minHeight - 18.dp) else Modifier)
+                .then(if (singleLine) Modifier.heightIn(min = minHeight - 18.dp) else Modifier)
                 .onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

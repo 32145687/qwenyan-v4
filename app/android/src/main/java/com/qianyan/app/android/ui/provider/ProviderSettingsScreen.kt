@@ -70,7 +70,7 @@ fun ProviderSettingsScreen(
         SectionTitle("AI Provider")
         Spacer(Modifier.height(8.dp))
 
-        ProviderType.entries.forEach { provider ->
+        ProviderType.entries.filter { it != ProviderType.CUSTOM }.forEach { provider ->
             ProviderOptionRow(
                 provider = provider,
                 selected = ui.selectedProvider == provider,
@@ -163,6 +163,7 @@ private fun ProviderOptionRow(
                 ProviderType.MOCK -> "Mock（本地模拟，无需 Key）"
                 ProviderType.DEEPSEEK -> "DeepSeek"
                 ProviderType.MIMO -> "MiMo"
+                ProviderType.CUSTOM -> "自定义供应商（仅桌面端）"
             },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onBackground,

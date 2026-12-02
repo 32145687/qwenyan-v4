@@ -25,15 +25,21 @@ class FileProviderCredentialStore(appDir: Path) : ProviderCredentialStore {
         file.toFile().outputStream().use { p.store(it, "Qianyan Desktop provider credentials (local only)") }
     }
 
-    override fun getApiKey(provider: ProviderType): String? = load().getProperty(provider.name)
+    override fun getApiKey(provider: ProviderType): String? = getApiKey(provider.name)
 
-    override fun setApiKey(provider: ProviderType, apiKey: String) {
-        val p = load().apply { setProperty(provider.name, apiKey) }
+    override fun setApiKey(provider: ProviderType, apiKey: String) = setApiKey(provider.name, apiKey)
+
+    override fun clearApiKey(provider: ProviderType) = clearApiKey(provider.name)
+
+    override fun getApiKey(key: String): String? = load().getProperty(key)
+
+    override fun setApiKey(key: String, apiKey: String) {
+        val p = load().apply { setProperty(key, apiKey) }
         store(p)
     }
 
-    override fun clearApiKey(provider: ProviderType) {
-        val p = load().apply { remove(provider.name) }
+    override fun clearApiKey(key: String) {
+        val p = load().apply { remove(key) }
         store(p)
     }
 }

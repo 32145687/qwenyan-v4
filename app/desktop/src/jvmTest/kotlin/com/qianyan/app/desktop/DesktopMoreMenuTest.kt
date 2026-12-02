@@ -120,9 +120,9 @@ class DesktopMoreMenuTest {
             "未配置 Key 兜底必须落在 AI Provider 分区并预选该厂商",
         )
         assertEquals(
-            3,
+            4,
             Regex("state\\.openSettingsSection\\(").findAll(composer).count(),
-            "composer 三处入口（未配置 / 清单为空 / 模型管理）都要走统一入口",
+            "composer 四处入口（未配置 / 清单为空 / 模型管理 / 自定义清单为空）都要走统一入口",
         )
         assertTrue("state.openSettingsSection(SETTINGS_PROVIDER_SECTION, type)" in composer, "未配置厂商要落在 AI Provider 并预选该厂商")
         assertEquals(
@@ -134,18 +134,19 @@ class DesktopMoreMenuTest {
 
     @Test
     fun `settings window honours and consumes the requested section`() {
-        assertTrue("SettingsItem(\"models\", \"模型\")" in settings, "设置导航必须有 models 分区")
-        assertTrue("\"models\" -> ModelSettings(state)" in settings, "models 分区必须渲染模型页")
+        assertTrue("SettingsItem(\"models\", \"模型设置\")" in settings, "设置导航必须有合并后的模型设置分区")
+        assertTrue("\"models\" -> ModelSettings(" in settings, "models 分区必须渲染模型设置页")
         assertTrue("val requested = state.settingsSection" in settings, "初始分区必须取自状态")
         // 定位分区 + 目标厂商必须一次性消费，否则下次普通打开仍会跳页/跳厂商
         val consumeBlock = settings.substringAfter("LaunchedEffect(Unit) {").substringBefore("}")
         assertTrue("state.settingsSection = null" in consumeBlock, "定位分区必须一次性消费")
         assertTrue("state.settingsProvider = null" in consumeBlock, "目标厂商必须与分区一起消费")
         assertTrue("firstOrNull { it.key == requested }?.key" in settings, "未知分区必须回落默认首页")
-        // 厂商预选：ProviderCredentials 的初值必须经 initialSettingsProvider 决定
+        // 厂商预选：模型设置页必须接受入口请求的自定义供应商
+        val modelSettings = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings/ModelSettings.kt").readText()
         assertTrue(
-            "mutableStateOf(initialSettingsProvider(state.settingsSection, state.settingsProvider, current))" in settings,
-            "AI Provider 页的初始厂商必须来自入口请求",
+            "state.settingsCustomProviderId" in modelSettings,
+            "模型设置页必须接受入口请求的自定义供应商",
         )
     }
 

@@ -14,23 +14,26 @@ internal data class ReasoningChoice(val effort: ReasoningEffort, val label: Stri
  */
 internal fun reasoningChoices(type: ProviderType): List<ReasoningChoice> = when (type) {
     ProviderType.DEEPSEEK -> listOf(
-        ReasoningChoice(ReasoningEffort.NONE, "none"),
-        ReasoningChoice(ReasoningEffort.LOW, "low"),
-        ReasoningChoice(ReasoningEffort.HIGH, "high"),
-        ReasoningChoice(ReasoningEffort.MAX, "max"),
+        ReasoningChoice(ReasoningEffort.NONE, "关闭"),
+        ReasoningChoice(ReasoningEffort.LOW, "低"),
+        ReasoningChoice(ReasoningEffort.HIGH, "高"),
+        ReasoningChoice(ReasoningEffort.MAX, "最高"),
     )
 
     ProviderType.MIMO -> listOf(
-        ReasoningChoice(ReasoningEffort.NONE, "关"),
-        ReasoningChoice(ReasoningEffort.HIGH, "开"),
+        ReasoningChoice(ReasoningEffort.NONE, "关闭"),
+        ReasoningChoice(ReasoningEffort.HIGH, "开启"),
     )
 
-    ProviderType.MOCK -> emptyList()
+    ProviderType.MOCK, ProviderType.CUSTOM -> emptyList()
 }
 
-/** 离线示意不提供思考参数的诚实说明；真实 Provider 无说明。 */
-internal fun reasoningNote(type: ProviderType): String? =
-    if (type == ProviderType.MOCK) "离线示意模型不提供思考能力，不会发送思考参数" else null
+/** 离线示意 / 自定义供应商不发送思考参数的诚实说明；内置真实 Provider 无说明。 */
+internal fun reasoningNote(type: ProviderType): String? = when (type) {
+    ProviderType.MOCK -> "离线示意模型不提供思考能力，不会发送思考参数"
+    ProviderType.CUSTOM -> "自定义供应商的推理参数由模型配置的等级/映射决定"
+    else -> null
+}
 
 /** MiMo 只有开关：任何非 NONE 档位在 UI 上都显示为「开」。 */
 internal fun effectiveChoice(type: ProviderType, effort: ReasoningEffort): ReasoningEffort =

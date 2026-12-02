@@ -12,6 +12,13 @@ data class CustomModel(
     val modelId: String,
     val label: String = modelId,
     val enabled: Boolean = true,
+    val smartConfig: Boolean = true,
+    val contextWindow: String = "",
+    val maxOutputTokens: String = "",
+    val inputTypes: List<String> = listOf("文本"),
+    val capabilities: List<String> = emptyList(),
+    val reasoningLevels: List<String> = listOf("disabled", "low", "high", "max"),
+    val reasoningMapping: String = "",
 )
 
 /**
@@ -48,6 +55,13 @@ class CustomModelCatalog(private val file: Path) {
                 setProperty("model.$i.id", model.modelId)
                 setProperty("model.$i.label", model.label)
                 setProperty("model.$i.enabled", model.enabled.toString())
+                setProperty("model.$i.smart", model.smartConfig.toString())
+                setProperty("model.$i.context", model.contextWindow)
+                setProperty("model.$i.maxOut", model.maxOutputTokens)
+                setProperty("model.$i.inputs", model.inputTypes.joinToString(","))
+                setProperty("model.$i.caps", model.capabilities.joinToString(","))
+                setProperty("model.$i.levels", model.reasoningLevels.joinToString(","))
+                setProperty("model.$i.mapping", model.reasoningMapping)
             }
         }
         file.toFile().outputStream().use { properties.store(it, "Qianyan Desktop custom model list") }
@@ -79,12 +93,24 @@ class CustomModelCatalog(private val file: Path) {
                 modelId = modelId,
                 label = properties.getProperty("model.$i.label")?.trim()?.takeIf { it.isNotEmpty() } ?: modelId,
                 enabled = properties.getProperty("model.$i.enabled")?.toBooleanStrictOrNull() ?: true,
+                smartConfig = properties.getProperty("model.$i.smart")?.toBooleanStrictOrNull() ?: true,
+                contextWindow = properties.getProperty("model.$i.context").orEmpty(),
+                maxOutputTokens = properties.getProperty("model.$i.maxOut").orEmpty(),
+                inputTypes = splitList(properties.getProperty("model.$i.inputs"))
+                    .ifEmpty { listOf("文本") },
+                capabilities = splitList(properties.getProperty("model.$i.caps")),
+                reasoningLevels = splitList(properties.getProperty("model.$i.levels"))
+                    .ifEmpty { listOf("disabled", "low", "high", "max") },
+                reasoningMapping = properties.getProperty("model.$i.mapping").orEmpty(),
             )
         }.filterNot { it.modelId == ModelProfile.MOCK.id }
     }
 
     companion object {
         private const val KEY_COUNT = "model.count"
+
+        private fun splitList(raw: String?): List<String> =
+            raw.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
         /** 默认条目：仅真实 Provider；mock-v1 不进入清单。 */
         fun defaults(): List<CustomModel> = listOf(

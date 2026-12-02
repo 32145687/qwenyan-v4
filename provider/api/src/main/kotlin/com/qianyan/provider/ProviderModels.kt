@@ -63,6 +63,11 @@ data class ProviderRequest(
     val maxTokens: Int? = null,
     /** 思考强度；null 表示不发送任何思考参数（保持厂商默认）。 */
     val reasoningEffort: ReasoningEffort? = null,
+    /**
+     * 模型级额外请求字段（来自模型配置的推理参数映射）。
+     * 由网关合并进请求体；键可覆盖 temperature / max_tokens / reasoning_effort 等标准字段。
+     */
+    val extraBody: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
 )
 
 /** Token 用量统计（provider:api 建模，供配额/可观测）。 */

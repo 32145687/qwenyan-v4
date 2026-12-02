@@ -122,7 +122,7 @@ class DesktopProviderCredentialsTest {
 
     @Test
     fun `clear key is reachable from the settings page`() {
-        val settings = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings/SettingsWindow.kt").readText()
+        val settings = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings/ModelSettings.kt").readText()
         assertTrue("graph.clearApiKey" in settings, "设置页必须提供清除 Key 的入口")
         assertTrue("\"清除 Key\"" in settings, "清除按钮文案必须存在")
 

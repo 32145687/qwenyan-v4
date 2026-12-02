@@ -145,6 +145,8 @@ internal object OpenAiChatCompletion {
         request.maxTokens?.let { put(maxTokensParam, it) }
         request.reasoningEffort?.let { effort ->
             when (thinkingEncoding) {
+                ThinkingEncoding.NONE -> Unit
+
                 ThinkingEncoding.REASONING_EFFORT_FIELD ->
                     put("reasoning_effort", effort.name.lowercase())
 
@@ -153,6 +155,9 @@ internal object OpenAiChatCompletion {
                         put("type", if (effort == ReasoningEffort.NONE) "disabled" else "enabled")
                     }
             }
+        }
+        request.extraBody.forEach { (key, value) ->
+            put(key, value)
         }
         put("stream", stream)
         if (stream) {
@@ -253,6 +258,9 @@ internal object OpenAiChatCompletion {
 
 /** 思考强度在 wire 上的编码形态（各厂商契约不同，只能由网关选择）。 */
 internal enum class ThinkingEncoding {
+    /** 通用 OpenAI 兼容供应商：不发送任何思考字段（未知字段可能被服务端拒绝）。 */
+    NONE,
+
     /** DeepSeek：`"reasoning_effort": "none" | "low" | "high" | "max"`。 */
     REASONING_EFFORT_FIELD,
 

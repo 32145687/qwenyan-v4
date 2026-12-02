@@ -80,6 +80,7 @@ class QianyanApplication : Application() {
 
     /** 切换到某 Provider；真实 Provider 需先配置 API Key（否则返回 false，保持原选择不变）。 */
     fun setProvider(provider: ProviderType): Boolean {
+        if (provider == ProviderType.CUSTOM) return false
         if (provider != ProviderType.MOCK && credentialStore.getApiKey(provider).isNullOrBlank()) return false
         ProviderSelectionStore.write(this, provider)
         _provider.value = provider
@@ -94,8 +95,12 @@ class QianyanApplication : Application() {
     }
 
     /** 为指定 Provider 组装真实网关；真实 Provider 缺 Key 时抛 ProviderException.CredentialMissing。 */
-    fun assembleGateway(provider: ProviderType): LLMGateway =
-        DefaultProviderAssembler(credentialStore, AndroidLlmHttpClient()).assemble(ProviderConfiguration(provider))
+    fun assembleGateway(provider: ProviderType): LLMGateway {
+        if (provider == ProviderType.CUSTOM) {
+            throw com.qianyan.provider.ProviderException.CredentialMissing("Android 端暂不支持自定义供应商")
+        }
+        return DefaultProviderAssembler(credentialStore, AndroidLlmHttpClient()).assemble(ProviderConfiguration(provider))
+    }
 
     /** 按当前选中 Provider 重建容器（每次 assemble 从 store 实时读最新 credential）。 */
     private fun rebuild() {

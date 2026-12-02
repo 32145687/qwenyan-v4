@@ -80,6 +80,23 @@ class DeepSeekLLMGatewayTest {
         assertEquals(18, out.usage.totalTokens)
     }
 
+    /* 模型级额外字段（推理映射）：合并进请求体，可覆盖标准字段 */
+    @Test
+    fun `extra body fields are merged into the wire request`() {
+        val fake = FakeLlmHttpClient { _, _, _ -> HttpResponse(200, okJson) }
+        DeepSeekLLMGateway(apiKey = testKey(), client = fake).chat(
+            request().copy(
+                extraBody = mapOf(
+                    "reasoning_effort" to kotlinx.serialization.json.JsonPrimitive("max"),
+                    "temperature" to kotlinx.serialization.json.JsonPrimitive(0.7),
+                ),
+            ),
+        )
+
+        assertTrue(fake.lastBody.contains("\"reasoning_effort\":\"max\""), "映射字段必须进入请求体")
+        assertTrue(fake.lastBody.contains("\"temperature\":0.7"), "映射可覆盖标准字段")
+    }
+
     /* 思考强度：null → 不发送任何思考参数；四档 → reasoning_effort */
     @Test
     fun `null reasoning effort sends no thinking parameters`() {

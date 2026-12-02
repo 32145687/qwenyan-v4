@@ -121,8 +121,10 @@ private fun BalanceSection(state: DesktopAppState) {
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // MOCK（离线示意）不渲染余额卡（2026-11-16 用户裁决）；不触网约束仍在 graph 接缝层
-            ProviderType.entries.filter { it != ProviderType.MOCK }.forEach { type ->
+            // MOCK（离线示意）与自定义供应商不渲染余额卡（无统一的余额接口）；不触网约束仍在 graph 接缝层
+            ProviderType.entries
+                .filter { it != ProviderType.MOCK && it != ProviderType.CUSTOM }
+                .forEach { type ->
                 val configured = state.graph.isConfigured(type)
                 LaunchedEffect(type, configured) {
                     if (type != ProviderType.MOCK && configured) refresh(type, force = false)

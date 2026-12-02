@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -74,8 +75,7 @@ private val SETTINGS_NAV = listOf(
     SettingsGroup(
         "AI",
         listOf(
-            SettingsItem("provider", "AI Provider"),
-            SettingsItem("models", "模型"),
+            SettingsItem("models", "模型设置"),
             SettingsItem(SETTINGS_USAGE_SECTION, "用量与余额"),
         ),
     ),
@@ -99,22 +99,24 @@ fun SettingsPanel(state: DesktopAppState, onClose: () -> Unit) {
     // 入口可要求定位到某个分区；消费后立刻清空，下一次普通打开（⌘, / 菜单）回到默认首页
     val requested = state.settingsSection
     val initialItem = SETTINGS_NAV.flatMap { group -> group.items }.firstOrNull { it.key == requested }?.key
-        ?: SETTINGS_NAV.first().items.first().key
+        ?: if (requested == SETTINGS_PROVIDER_SECTION) SETTINGS_MODELS_SECTION
+        else SETTINGS_NAV.first().items.first().key
     val initialGroup = SETTINGS_NAV.first { group -> group.items.any { it.key == initialItem } }.title
     var groupKey by remember { mutableStateOf(initialGroup) }
     var itemKey by remember { mutableStateOf(initialItem) }
     LaunchedEffect(Unit) {
         state.settingsSection = null
         state.settingsProvider = null
+        state.settingsCustomProviderId = null
     }
     val group = SETTINGS_NAV.firstOrNull { it.title == groupKey } ?: SETTINGS_NAV.first()
     val item = group.items.firstOrNull { it.key == itemKey } ?: group.items.first()
 
     Column(
         Modifier
-            .fillMaxWidth(0.94f)
-            .fillMaxHeight(0.9f)
-            .widthIn(max = 1040.dp)
+            .fillMaxWidth(0.96f)
+            .fillMaxHeight(0.96f)
+            .widthIn(max = 1120.dp)
             .heightIn(max = 760.dp)
             .clip(RoundedCornerShape(QianyanShapes.window))
             .background(palette.raised)
@@ -157,20 +159,29 @@ fun SettingsPanel(state: DesktopAppState, onClose: () -> Unit) {
                     Text(item.title, style = MaterialTheme.typography.displaySmall, color = palette.text, modifier = Modifier.weight(1f))
                     CircleCloseButton(onClose)
                 }
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 32.dp),
-                ) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (itemKey) {
-                        "theme" -> ThemeSettings(state)
-                        "conversation" -> ConversationSettings(state)
-                        "provider" -> ProviderSection(state)
-                        "models" -> ModelSettings(state)
-                        SETTINGS_USAGE_SECTION -> UsageSettings(state)
-                        "type" -> TypographySection(state)
-                        "shortcut" -> ShortcutSection()
+                        // 模型设置占满内容区（左供应商 / 右详情），不套外层滚动。
+                        "models" -> ModelSettings(
+                            state,
+                            Modifier.fillMaxSize()
+                                .padding(start = 32.dp, end = 32.dp, top = 4.dp, bottom = 20.dp),
+                        )
+
+                        else -> Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                                .padding(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 32.dp),
+                        ) {
+                            when (itemKey) {
+                                "theme" -> ThemeSettings(state)
+                                "conversation" -> ConversationSettings(state)
+                                SETTINGS_USAGE_SECTION -> UsageSettings(state)
+                                "type" -> TypographySection(state)
+                                "shortcut" -> ShortcutSection()
+                            }
+                            Spacer(Modifier.height(24.dp))
+                        }
                     }
-                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -184,7 +195,7 @@ private fun SidebarRow(text: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 1.dp)
             .clip(shape)
-            .background(if (selected) palette.raised else Color.Transparent)
+            .background(if (selected) palette.selection else Color.Transparent)
             .hoverBackground(shape, enabled = !selected)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -193,7 +204,7 @@ private fun SidebarRow(text: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) palette.text else palette.text2,
+            color = if (selected) palette.accent else palette.text2,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
         )
@@ -332,179 +343,6 @@ private fun ConversationSettings(state: DesktopAppState) {
     }
 }
 
-/* ---------------- AI ---------------- */
-
-@Composable
-private fun ProviderSection(state: DesktopAppState) {
-    val provider by state.graph.provider.collectAsState()
-    val model by state.graph.effectiveModel.collectAsState()
-    SettingsSection("Provider", "当前生效的 Provider 与模型。切换 Provider 只重建容器，数据仍在同一个本地库。") {
-        SettingsInfoRow("Provider", provider.name)
-        SettingsInfoRow("模型", model, divider = true)
-        SettingsInfoRow("端点", state.graph.baseUrl().ifBlank { "官方默认" }, divider = true)
-        SettingsInfoRow("密钥状态", if (state.graph.isConfigured(provider)) "已配置" else "未配置", divider = true)
-        SettingsNote(
-            "API Key 只保存在本机 credentials.properties，不进入数据库、领域模型与日志。",
-            divider = true,
-        )
-        SettingsNote(
-            "MOCK 为离线示意稿：结构与持久化全部真实，AI 生成内容为确定性占位。",
-            divider = true,
-        )
-    }
-    ProviderCredentials(state)
-}
-
-/**
- * 密钥与端点：原 Provider 设置弹窗的录入 / 保存 / 清除能力迁入设置页。
- *
- * 三条既有规则：MOCK 不收 Key；busy 时禁用并提示等待；
- * Key 只经 [DesktopGraph.saveProviderConfig] / [DesktopGraph.clearApiKey] 落到 credentials.properties，
- * 不写日志、不写 toast、不进异常信息。
- */
-@Composable
-private fun ProviderCredentials(state: DesktopAppState) {
-    val palette = QianyanTheme.palette
-    val current by state.graph.provider.collectAsState()
-    var selected by remember {
-        mutableStateOf(initialSettingsProvider(state.settingsSection, state.settingsProvider, current))
-    }
-    var apiKey by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
-    var reveal by remember { mutableStateOf(false) }
-    var note by remember { mutableStateOf<String?>(null) }
-    var configured by remember(selected) { mutableStateOf(state.graph.isConfigured(selected)) }
-
-    LaunchedEffect(selected) {
-        apiKey = ""
-        reveal = false
-        note = null
-        baseUrl = if (selected == current) state.graph.baseUrl() else ""
-    }
-
-    SettingsSection(
-        "密钥与端点",
-        "为所选 Provider 保存或清除本机 API Key；保存即尝试切换（装配失败会保留原配置）。",
-    ) {
-        SettingsRow("Provider", "保存后切换到所选项") {
-            SettingsSegmented(
-                options = ProviderType.entries.map { providerLabel(it) },
-                selectedIndex = ProviderType.entries.indexOf(selected),
-            ) { selected = ProviderType.entries[it] }
-        }
-
-        if (selected == ProviderType.MOCK) {
-            SettingsNote("离线示意不需要凭证；保存后切换到 MOCK 的离线生成。", divider = true)
-        } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "API Key",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.text,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        if (reveal) "隐藏" else "显示",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(QianyanShapes.r))
-                            .clickable { reveal = !reveal }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                QuietField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = if (configured) "留空 = 沿用已保存的 Key" else "sk-…",
-                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(6.dp).clip(CircleShape)
-                            .background(if (configured) palette.add else palette.text3.copy(alpha = 0.5f)),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (configured) "已配置 Key" else "未配置 Key",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.text3,
-                    )
-                }
-            }
-            HLine(Modifier.padding(start = 16.dp))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text("端点覆盖", style = MaterialTheme.typography.bodyLarge, color = palette.text)
-                Spacer(Modifier.height(6.dp))
-                QuietField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = "留空用官方默认 · ${state.graph.defaultBaseUrl(selected)}",
-                )
-            }
-        }
-
-        if (state.busy) {
-            SettingsNote("任务进行中，Provider 设置已锁定（请等待任务结束）。", divider = true)
-        }
-        note?.let { SettingsNote(it, divider = true) }
-        HLine(Modifier.padding(start = 16.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (selected != ProviderType.MOCK && configured) {
-                ActionButton("清除 Key", ActionLevel.TEXT, !state.busy) {
-                    // O-87：清除失败不得让异常冒泡到 EDT（否则整页点击无响应）；失败走既有 note 通道。
-                    val attempt = runCatching { state.graph.clearApiKey(selected) }
-                    if (attempt.getOrDefault(false)) {
-                        apiKey = ""
-                        configured = false
-                        note = "已清除 ${providerLabel(selected)} 的 API Key"
-                    } else {
-                        attempt.exceptionOrNull()?.let {
-                            DesktopCrashLog.record(it, "清除 Key 失败（${selected.name}）")
-                        }
-                        val reason = state.graph.providerMessage.value ?: "无法写入本地凭据文件"
-                        note = "清除失败：${reason.take(200)}"
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            ActionButton(
-                if (current == selected) "保存" else "保存并切换",
-                ActionLevel.PRIMARY,
-                enabled = !state.busy && (selected == ProviderType.MOCK || configured || apiKey.isNotBlank()),
-            ) {
-                // O-87：onClick 在 AWT EDT 上执行，任何未捕获异常都会让整页点击静默失效；这里兜住并可见。
-                val attempt = runCatching { saveProviderFromSettings(state, selected, apiKey, baseUrl) }
-                val ok = attempt.getOrDefault(false)
-                val thrown = attempt.exceptionOrNull()
-                if (thrown != null) {
-                    DesktopCrashLog.record(thrown, "保存 Provider 设置失败（${selected.name}）")
-                }
-                note = if (ok) {
-                    val switched = if (current == selected) "" else "并切换到 ${providerLabel(selected)}"
-                    "已保存$switched（模型 ${state.graph.modelId()}）"
-                } else {
-                    thrown?.let { "保存失败：${it.message?.take(200) ?: it::class.simpleName}" }
-                        ?: (state.graph.providerMessage.value ?: "保存失败：请检查 Key 与端点")
-                }
-                if (ok) {
-                    apiKey = ""
-                    configured = state.graph.isConfigured(selected)
-                }
-            }
-        }
-    }
-}
-
 /**
  * 设置页的初始厂商：入口点名了厂商就用它，否则用当前生效的 Provider。
  *
@@ -532,6 +370,7 @@ internal fun saveProviderFromSettings(
     selected: ProviderType,
     apiKey: String,
     baseUrl: String,
+    customProviderId: String? = null,
 ): Boolean {
     // O-88：切换会重建容器并关闭旧 DB 驱动；写作页生成中硬切会把进行中的任务打断。
     // 因此忙时拒绝（不产生任何半切换），由既有 note / providerMessage 通道提示。
@@ -545,17 +384,30 @@ internal fun saveProviderFromSettings(
         return false
     }
     val current = state.graph.provider.value
-    val modelId = if (selected == current) {
-        state.graph.modelId()
+    val custom = if (selected == ProviderType.CUSTOM) {
+        state.graph.customProvider(customProviderId ?: state.graph.customProviderId.value)
+            ?: run {
+                state.graph.providerMessage.value = "自定义供应商不存在或已被删除"
+                return false
+            }
     } else {
-        state.graph.customModels(selected).firstOrNull()?.modelId ?: state.graph.defaultModelId(selected)
+        null
+    }
+    val modelId = when {
+        custom != null ->
+            state.graph.modelId().takeIf { id -> custom.models.any { it.modelId == id } }
+                ?: custom.models.firstOrNull { it.enabled }?.modelId
+
+        selected == current -> state.graph.modelId()
+        else -> state.graph.customModels(selected).firstOrNull()?.modelId ?: state.graph.defaultModelId(selected)
     }
     return state.graph.saveProviderConfig(
         selected,
         // MOCK 不收 Key（离线示意不需要凭证）
         apiKey = if (selected == ProviderType.MOCK) "" else apiKey.trim(),
         modelId = modelId,
-        baseUrl = baseUrl.trim(),
+        baseUrl = if (custom != null) custom.baseUrl else baseUrl.trim(),
+        customProviderId = custom?.id,
     )
 }
 

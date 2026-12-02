@@ -26,7 +26,7 @@ class UsageWiringGuardTest {
             "重试必须在记账外层（失败不记账、最终成功只记一次）",
         )
         assertTrue(
-            "fromDriver(handle.driver, retrying, configuration)" in graph,
+            "fromDriver(handle.driver, policyAssembler, configuration)" in graph,
             "容器必须用包装后的 assembler 装配（单一装配口）",
         )
         assertTrue("val usageLedger = UsageLedger(appDir.resolve(\"usage.json\"))" in graph, "账本落 appDir")
@@ -35,8 +35,8 @@ class UsageWiringGuardTest {
     @Test
     fun `balance section never sends mock or unconfigured providers to queryBalance`() {
         assertTrue(
-            "if (type == ProviderType.MOCK || !isConfigured(type)) return null" in graph,
-            "查询接缝必须在 MOCK / 未配置时返回 null",
+            "if (type == ProviderType.MOCK || type == ProviderType.CUSTOM || !isConfigured(type)) return null" in graph,
+            "查询接缝必须在 MOCK / 自定义 / 未配置时返回 null",
         )
         assertTrue(
             "if (type != ProviderType.MOCK && configured) refresh(type, force = false)" in page,
@@ -44,9 +44,10 @@ class UsageWiringGuardTest {
         )
         assertTrue("state.graph.balanceQuery(type) ?: return" in page, "UI 只经接缝取查询器")
         // 2026-11-16 用户裁决：MOCK（离线示意）不再渲染余额卡；不触网约束留在 graph 接缝层。
+        // 自定义供应商无统一余额接口，同样不渲染余额卡。
         assertTrue(
-            "filter { it != ProviderType.MOCK }" in page,
-            "余额区必须过滤 MOCK（离线示意卡不得回潮）",
+            "it != ProviderType.MOCK && it != ProviderType.CUSTOM" in page,
+            "余额区必须过滤 MOCK 与自定义供应商",
         )
         assertTrue("未配置 API Key" in page, "未配置行必须引导到 Key 录入")
         assertTrue(

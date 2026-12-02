@@ -3,9 +3,15 @@ package com.qianyan.app.desktop.di
 import com.qianyan.application.di.ApplicationContainer
 import com.qianyan.app.desktop.adapter.DesktopProviderAssembler
 import com.qianyan.app.desktop.adapter.FileProviderCredentialStore
+import com.qianyan.app.desktop.adapter.ModelPolicyAssembler
+import com.qianyan.app.desktop.adapter.ModelRequestPolicy
+import com.qianyan.app.desktop.adapter.reasoningMappingFor
 import com.qianyan.provider.ProviderAssembler
 import com.qianyan.provider.BalanceQuery
+import com.qianyan.provider.ChatMessage
+import com.qianyan.provider.ChatRole
 import com.qianyan.provider.ProviderConfiguration
+import com.qianyan.provider.ProviderRequest
 import com.qianyan.provider.ProviderType
 import com.qianyan.provider.ReasoningEffort
 import com.qianyan.provider.RetryConfig
@@ -58,6 +64,24 @@ class DesktopGraph @JvmOverloads private constructor(
     /** 自定义模型清单（与 provider-selection 同族配置，不进 SQLite）。 */
     val modelCatalog = CustomModelCatalog(appDir.resolve("models.properties"))
 
+    /** 用户添加的供应商（名称 / Base URL / 模型；API Key 仍在 credentials.properties）。 */
+    val customProviderStore = CustomProviderStore(appDir.resolve("custom-providers.properties"))
+
+    private val _customProvidersRevision = MutableStateFlow(0)
+
+    /** 自定义供应商清单变更版本：UI 收集它以在增删改后刷新。 */
+    val customProvidersRevision = _customProvidersRevision.asStateFlow()
+
+    private val _customProviderId = MutableStateFlow<String?>(null)
+
+    /** 当前生效的自定义供应商 id（仅 provider == CUSTOM 时有意义）。 */
+    val customProviderId = _customProviderId.asStateFlow()
+
+    private val _providerDisplayName = MutableStateFlow("")
+
+    /** 用户可见的当前 Provider 名称：自定义供应商显示用户填写的名称。 */
+    val providerDisplayName = _providerDisplayName.asStateFlow()
+
     /** 本地用量账本（旁路统计；`<appDir>/usage.json`，不进 SQLite）。 */
     val usageLedger = UsageLedger(appDir.resolve("usage.json"))
 
@@ -90,8 +114,25 @@ class DesktopGraph @JvmOverloads private constructor(
         _effectiveModel.value = modelId()
     }
 
+    /** 当前选中/正在切换的自定义供应商（按 [_customProviderId] 查找；切换装配期间也有效）。 */
+    fun activeCustomProvider(): CustomProvider? = customProviderStore.find(_customProviderId.value)
+
+    /** 自定义供应商凭证在 credentials.properties 中的键（与内置 Provider 的枚举名隔离）。 */
+    private fun customCredentialKey(id: String): String = com.qianyan.provider.customProviderCredentialKey(id)
+
+    private fun refreshProviderName() {
+        _providerDisplayName.value = when (_provider.value) {
+            ProviderType.MOCK -> "离线示意"
+            ProviderType.DEEPSEEK -> "DeepSeek"
+            ProviderType.MIMO -> "MiMo"
+            ProviderType.CUSTOM -> customProviderStore.find(_customProviderId.value)?.name ?: "自定义供应商"
+        }
+    }
+
     /** 当前生效的端点（空 = 用 Provider 官方默认 endpoint）。 */
-    fun baseUrl(): String = _baseUrl.value ?: ""
+    fun baseUrl(): String =
+        if (_provider.value == ProviderType.CUSTOM) activeCustomProvider()?.baseUrl ?: ""
+        else _baseUrl.value ?: ""
 
     /** Provider 切换失败等信息（UI 顶部提示条消费）。 */
     val providerMessage = MutableStateFlow<String?>(null)
@@ -106,6 +147,10 @@ class DesktopGraph @JvmOverloads private constructor(
     init {
         assembler = DesktopProviderAssembler(DefaultProviderAssembler(credentialStore, httpClient))
         val stored = readStored()
+        _customProviderId.value = stored["custom"]?.takeIf { customProviderStore.find(it) != null }
+        if (_provider.value == ProviderType.CUSTOM && _customProviderId.value == null) {
+            _provider.value = ProviderType.MOCK
+        }
         // 空串 = 未设置（null 语义 = 用该 Provider 的默认模型 / 官方默认 endpoint），不能赋成 ""。
         _modelId.value = stored["model"]?.takeIf { it.isNotBlank() }
         _baseUrl.value = stored["baseUrl"]?.takeIf { it.isNotBlank() }
@@ -113,18 +158,65 @@ class DesktopGraph @JvmOverloads private constructor(
         configuration = buildConfiguration(_provider.value)
         container = build(_provider.value)
         refreshEffectiveModel()
+        refreshProviderName()
     }
 
     /** 按 Provider + 用户模型/端点设置构造配置（Key 不经此对象）。 */
-    private fun buildConfiguration(type: ProviderType): ProviderConfiguration {
-        val model = (_modelId.value ?: defaultModelId(type)).takeIf { it.isNotBlank() }
-        val url = _baseUrl.value?.trim()?.takeIf { it.isNotBlank() }
+    private fun buildConfiguration(type: ProviderType): ProviderConfiguration {        val custom = if (type == ProviderType.CUSTOM) activeCustomProvider() else null
+        val defaultModel = custom?.models?.firstOrNull { it.enabled }?.modelId ?: defaultModelId(type)
+        val model = (_modelId.value ?: defaultModel).takeIf { it.isNotBlank() }
+        val url = if (custom != null) {
+            custom.baseUrl.trim().takeIf { it.isNotBlank() }
+        } else {
+            _baseUrl.value?.trim()?.takeIf { it.isNotBlank() }
+        }
         return ProviderConfiguration(
             provider = type,
             model = model?.let { com.qianyan.provider.ModelProfile(id = it, label = it) },
             baseUrl = url,
-            // 离线示意不携带任何思考参数；真实 Provider 用用户选择（默认 high）。
-            reasoningEffort = if (type == ProviderType.MOCK) null else _reasoningEffort.value,
+            // 离线示意 / 自定义供应商不携带思考参数；内置真实 Provider 用用户选择（默认 high）。
+            reasoningEffort = if (type == ProviderType.MOCK || type == ProviderType.CUSTOM) null else _reasoningEffort.value,
+            customProviderId = if (type == ProviderType.CUSTOM) _customProviderId.value else null,
+        )
+    }
+
+    /** 当前模型的能力元数据（最大输出 / 推理等级 / 映射 / 智能配置）。 */
+    private data class ModelMeta(
+        val smart: Boolean,
+        val maxOutput: String,
+        val levels: List<String>,
+        val mapping: String,
+    )
+
+    private fun modelMeta(type: ProviderType, modelId: String): ModelMeta? =
+        if (type == ProviderType.CUSTOM) {
+            customProviderStore.find(_customProviderId.value)
+                ?.models?.firstOrNull { it.modelId == modelId }
+                ?.let { ModelMeta(it.smartConfig, it.maxOutputTokens, it.reasoningLevels, it.reasoningMapping) }
+        } else {
+            modelCatalog.read().firstOrNull { it.provider == type && it.modelId == modelId }
+                ?.let { ModelMeta(it.smartConfig, it.maxOutputTokens, it.reasoningLevels, it.reasoningMapping) }
+        }
+
+    /** 模型级请求策略：最大输出 Token + 当前推理等级对应的额外字段。 */
+    private fun requestPolicy(): ModelRequestPolicy {
+        val type = _provider.value
+        val activeModel = _modelId.value ?: defaultModelId(type)
+        val meta = modelMeta(type, activeModel)
+        val level = when (_reasoningEffort.value) {
+            ReasoningEffort.NONE -> "disabled"
+            ReasoningEffort.LOW -> "low"
+            ReasoningEffort.HIGH -> "high"
+            ReasoningEffort.MAX -> "max"
+        }
+        return ModelRequestPolicy(
+            maxTokens = meta?.maxOutput?.trim()?.toIntOrNull(),
+            extraBody = reasoningMappingFor(
+                raw = meta?.mapping,
+                level = level,
+                allowedLevels = meta?.levels.orEmpty(),
+                smartConfig = meta?.smart ?: true,
+            ),
         )
     }
 
@@ -145,7 +237,9 @@ class DesktopGraph @JvmOverloads private constructor(
             modelId = configuration.model?.id ?: modelId(),
         )
         val retrying = RetryingAssembler(delegate = recording, retry = RetryConfig())
-        val container = ApplicationContainer.fromDriver(handle.driver, retrying, configuration)
+        // 模型级策略：最大输出 Token + 推理参数映射（实时读取，保存表单后下一次请求即生效）。
+        val policyAssembler = ModelPolicyAssembler(delegate = retrying, policy = { requestPolicy() })
+        val container = ApplicationContainer.fromDriver(handle.driver, policyAssembler, configuration)
         // BASE-MCP-CLI：读取 mcp-servers.properties（缺省文件不存在 = 空配置 = 零行为变化），
         // 构造后注入（守卫测试钉死单一装配口字面量）；容器侧懒启动子进程（首次访问 mcpTools 才连）。
         container.mcpServers = com.qianyan.app.desktop.mcp.McpServersConfigLoader.load(appDir)
@@ -166,7 +260,7 @@ class DesktopGraph @JvmOverloads private constructor(
      * 返回的是按当前配置新装配的网关；调用方负责把网络阻塞放到后台线程。
      */
     fun balanceQuery(type: ProviderType): BalanceQuery? {
-        if (type == ProviderType.MOCK || !isConfigured(type)) return null
+        if (type == ProviderType.MOCK || type == ProviderType.CUSTOM || !isConfigured(type)) return null
         return runCatching { assembler.assemble(buildConfiguration(type)) as? BalanceQuery }.getOrNull()
     }
 
@@ -178,8 +272,9 @@ class DesktopGraph @JvmOverloads private constructor(
             "model" to (p.getProperty("model") ?: ""),
             "baseUrl" to (p.getProperty("baseUrl") ?: ""),
             "effort" to (p.getProperty("effort") ?: ""),
+            "custom" to (p.getProperty("custom") ?: ""),
         )
-    }.getOrDefault(mapOf("selected" to ProviderType.MOCK.name, "model" to "", "baseUrl" to "", "effort" to ""))
+    }.getOrDefault(mapOf("selected" to ProviderType.MOCK.name, "model" to "", "baseUrl" to "", "effort" to "", "custom" to ""))
 
     private fun parseEffort(raw: String?): ReasoningEffort =
         raw?.takeIf { it.isNotBlank() }
@@ -197,6 +292,7 @@ class DesktopGraph @JvmOverloads private constructor(
             setProperty("selected", type.name)
             _modelId.value?.takeIf { it.isNotBlank() }?.let { setProperty("model", it) }
             _baseUrl.value?.takeIf { it.isNotBlank() }?.let { setProperty("baseUrl", it) }
+            _customProviderId.value?.takeIf { it.isNotBlank() }?.let { setProperty("custom", it) }
             setProperty("effort", _reasoningEffort.value.name)
         }
         selectionFile.toFile().outputStream().use { p.store(it, "Qianyan Desktop provider selection") }
@@ -207,6 +303,7 @@ class DesktopGraph @JvmOverloads private constructor(
         ProviderType.MOCK -> "mock-v1"
         ProviderType.DEEPSEEK -> "deepseek-v4-flash"
         ProviderType.MIMO -> "mimo-v2.6-pro"
+        ProviderType.CUSTOM -> activeCustomProvider()?.models?.firstOrNull { it.enabled }?.modelId ?: ""
     }
 
     /** 各 Provider 的官方默认 endpoint（仅作说明；留空即用此默认）。 */
@@ -214,10 +311,11 @@ class DesktopGraph @JvmOverloads private constructor(
         ProviderType.MOCK -> ""
         ProviderType.DEEPSEEK -> "https://api.deepseek.com"
         ProviderType.MIMO -> "https://api.xiaomimimo.com/v1"
+        ProviderType.CUSTOM -> activeCustomProvider()?.baseUrl ?: ""
     }
 
     /**
-     * 切换 Provider（可选覆盖模型 id 与端点）。
+     * 切换 Provider / 自定义供应商（可选覆盖模型 id 与端点）。
      * 真实 Provider 缺 API Key → 装配失败 → 拒绝切换并给出提示（与 Android P12.5-M04 行为一致）。
      */
     fun saveProviderConfig(
@@ -226,15 +324,28 @@ class DesktopGraph @JvmOverloads private constructor(
         modelId: String? = null,
         baseUrl: String? = null,
         reasoningEffort: ReasoningEffort? = null,
+        customProviderId: String? = null,
     ): Boolean {
         val previousModel = _modelId.value
         val previousBaseUrl = _baseUrl.value
         val previousEffort = _reasoningEffort.value
         val previousProvider = _provider.value
+        val previousCustomId = _customProviderId.value
         val previousConfiguration = configuration
+        val targetCustom = if (type == ProviderType.CUSTOM) {
+            val target = customProviderStore.find(customProviderId ?: _customProviderId.value)
+            if (target == null) {
+                providerMessage.value = "自定义供应商不存在或已被删除"
+                return false
+            }
+            target
+        } else {
+            null
+        }
         // O-87：写凭据也是未保护的 IO；失败同样走失败通道（提示与日志都不含 Key 内容）。
         if (apiKey.isNotBlank()) {
-            val saved = runCatching { credentialStore.setApiKey(type, apiKey.trim()) }
+            val credentialKey = if (targetCustom != null) customCredentialKey(targetCustom.id) else type.name
+            val saved = runCatching { credentialStore.setApiKey(credentialKey, apiKey.trim()) }
             val keyFailure = saved.exceptionOrNull()
             if (keyFailure != null) {
                 com.qianyan.app.desktop.DesktopCrashLog.record(keyFailure, "saveProviderConfig(${type.name}) 写凭据失败")
@@ -243,8 +354,20 @@ class DesktopGraph @JvmOverloads private constructor(
                 return false
             }
         }
-        if (modelId != null) _modelId.value = modelId.trim().ifBlank { null }
-        if (baseUrl != null) _baseUrl.value = baseUrl.trim().ifBlank { null }
+        if (targetCustom != null) {
+            _customProviderId.value = targetCustom.id
+            // 自定义供应商的模型只能来自它自己的清单；未指定时取第一个启用模型。
+            _modelId.value = (modelId ?: targetCustom.models.firstOrNull { it.enabled }?.modelId)
+                ?.trim()?.ifBlank { null }
+            if (_modelId.value.isNullOrBlank()) {
+                providerMessage.value = "该供应商还没有可用模型，请先在设置中添加"
+                return false
+            }
+        } else {
+            _modelId.value = modelId?.trim()?.ifBlank { null }
+                ?: if (type != previousProvider) null else previousModel
+            _baseUrl.value = baseUrl?.trim()?.ifBlank { null } ?: if (type == previousProvider) previousBaseUrl else null
+        }
         if (reasoningEffort != null) _reasoningEffort.value = reasoningEffort
 
         val cfg = buildConfiguration(type)
@@ -261,6 +384,7 @@ class DesktopGraph @JvmOverloads private constructor(
                     container = nextContainer
                     _provider.value = type
                     refreshEffectiveModel()
+                    refreshProviderName()
                 }
                 val failure = applied.exceptionOrNull()
                 if (failure != null) {
@@ -273,6 +397,7 @@ class DesktopGraph @JvmOverloads private constructor(
                     _modelId.value = previousModel
                     _baseUrl.value = previousBaseUrl
                     _reasoningEffort.value = previousEffort
+                    _customProviderId.value = previousCustomId
                     configuration = previousConfiguration
                     // build 可能已关闭旧 DB 驱动：用旧配置重建一次容器，避免切换失败把应用留在不可用状态。
                     val restored = runCatching { build(previousProvider) }
@@ -286,6 +411,7 @@ class DesktopGraph @JvmOverloads private constructor(
                         container = restored.getOrThrow()
                     }
                     refreshEffectiveModel()
+                    refreshProviderName()
                     val suffix = if (restoreFailure != null) "；旧容器恢复失败，请重启应用" else ""
                     providerMessage.value =
                         "保存失败：${failure.message?.take(200) ?: failure::class.simpleName}（当前仍使用 ${_provider.value.name}）$suffix"
@@ -297,10 +423,13 @@ class DesktopGraph @JvmOverloads private constructor(
             },
             onFailure = {
                 // 切换失败不得留下半改的模型/端点/强度，否则 UI 会显示一个并未生效的配置。
+                _provider.value = previousProvider
                 _modelId.value = previousModel
                 _baseUrl.value = previousBaseUrl
                 _reasoningEffort.value = previousEffort
+                _customProviderId.value = previousCustomId
                 refreshEffectiveModel()
+                refreshProviderName()
                 providerMessage.value = "无法切换到 ${type.name}：${it.message ?: "凭证缺失"}（当前仍使用 ${_provider.value.name}）"
                 false
             },
@@ -331,9 +460,20 @@ class DesktopGraph @JvmOverloads private constructor(
      * O-87：该方法在组合期被调用，凭据文件不可读时必须回落「未配置」而不是把异常抛进 Compose 重组。
      */
     fun isConfigured(type: ProviderType): Boolean =
-        runCatching { !credentialStore.getApiKey(type).isNullOrBlank() }
-            .onFailure { com.qianyan.app.desktop.DesktopCrashLog.record(it, "isConfigured(${type.name}) 读取凭据失败") }
-            .getOrDefault(false)
+        if (type == ProviderType.CUSTOM) {
+            isCustomConfigured(_customProviderId.value)
+        } else {
+            runCatching { !credentialStore.getApiKey(type).isNullOrBlank() }
+                .onFailure { com.qianyan.app.desktop.DesktopCrashLog.record(it, "isConfigured(${type.name}) 读取凭据失败") }
+                .getOrDefault(false)
+        }
+
+    /** 某个自定义供应商是否已配置 Key（设置页列表用）。 */
+    fun isCustomConfigured(id: String?): Boolean =
+        id?.takeIf { it.isNotBlank() }?.let {
+            runCatching { !credentialStore.getApiKey(customCredentialKey(it)).isNullOrBlank() }
+                .getOrDefault(false)
+        } ?: false
 
     /** 保存 API Key 并尝试切换到该 Provider（装配失败则保留原 Provider 并给出提示）。 */
     fun saveApiKeyAndSelect(type: ProviderType, apiKey: String): Boolean {
@@ -349,7 +489,13 @@ class DesktopGraph @JvmOverloads private constructor(
      * O-87：写凭据文件失败时返回 false 并给出提示（不向 EDT 抛异常）。
      */
     fun clearApiKey(type: ProviderType): Boolean {
-        val cleared = runCatching { credentialStore.clearApiKey(type) }
+        val credentialKey = if (type == ProviderType.CUSTOM) {
+            _customProviderId.value?.let { customCredentialKey(it) }
+                ?: return false
+        } else {
+            type.name
+        }
+        val cleared = runCatching { credentialStore.clearApiKey(credentialKey) }
         val failure = cleared.exceptionOrNull()
         if (failure != null) {
             com.qianyan.app.desktop.DesktopCrashLog.record(failure, "clearApiKey(${type.name}) 写凭据失败")
@@ -361,21 +507,92 @@ class DesktopGraph @JvmOverloads private constructor(
         return true
     }
 
+    /** 清除某个自定义供应商的 Key（按 id；设置页删除/清除用）。 */
+    fun clearCustomProviderKey(id: String): Boolean =
+        runCatching { credentialStore.clearApiKey(customCredentialKey(id)) }.isSuccess
+
+    /** 设置页「显示 Key」用：读取已保存的 Key（只用于显式查看，不写日志/不进领域模型）。 */
+    fun savedApiKey(type: ProviderType): String? =
+        if (type == ProviderType.CUSTOM) {
+            _customProviderId.value?.let { id ->
+                runCatching { credentialStore.getApiKey(customCredentialKey(id)) }.getOrNull()
+            }
+        } else {
+            runCatching { credentialStore.getApiKey(type) }.getOrNull()
+        }
+
+    /** 读取某个自定义供应商已保存的 Key（设置页显式显示用）。 */
+    fun savedCustomProviderKey(id: String): String? =
+        runCatching { credentialStore.getApiKey(customCredentialKey(id)) }.getOrNull()
+
+    /**
+     * 模型「测试连接」：用该模型做一次最小 chat（只发一句 ping），不进入容器/记账。
+     *
+     * 未配置 Key、端点无效、鉴权失败等都以失败返回；调用方负责放到 IO 线程并提示。
+     */
+    suspend fun testModelConnection(
+        provider: ProviderType,
+        modelId: String? = null,
+        customProviderId: String? = null,
+    ): Result<String> = runCatching {
+        if (provider == ProviderType.MOCK) return@runCatching "离线示意无需联网测试"
+        val custom = if (provider == ProviderType.CUSTOM) {
+            customProviderStore.find(customProviderId ?: _customProviderId.value)
+                ?: throw IllegalArgumentException("自定义供应商不存在")
+        } else {
+            null
+        }
+        val fromModel = modelId?.takeIf { it.isNotBlank() }
+        val fromCustom = custom?.models?.firstOrNull { it.enabled }?.modelId
+        val fromCurrent = if (provider == _provider.value) _modelId.value else null
+        val targetModel = fromModel ?: fromCustom ?: fromCurrent ?: defaultModelId(provider)
+        if (targetModel.isBlank()) throw IllegalArgumentException("未选择模型")
+
+        val config = ProviderConfiguration(
+            provider = provider,
+            model = com.qianyan.provider.ModelProfile(targetModel, targetModel),
+            baseUrl = when {
+                custom != null -> custom.baseUrl.takeIf { it.isNotBlank() }
+                provider == _provider.value -> _baseUrl.value
+                else -> null
+            },
+            reasoningEffort = null,
+            customProviderId = custom?.id,
+        )
+        val gateway = assembler.assemble(config)
+        gateway.chat(
+            ProviderRequest(
+                model = com.qianyan.provider.ModelProfile(targetModel, targetModel),
+                messages = listOf(ChatMessage(ChatRole.USER, "只回复 ok")),
+                maxTokens = 16,
+            ),
+        ).message.content
+    }
+
     /** 配置校验（确定性、不发网络请求）：返回问题列表，空 = 合法。 */
-    fun validate(type: ProviderType): List<String> = assembler.validate(ProviderConfiguration(type))
+    fun validate(type: ProviderType): List<String> = assembler.validate(buildConfiguration(type))
 
     /** 设置页需展示的 Provider 说明。 */
     fun describe(type: ProviderType): String = when (type) {
         ProviderType.MOCK -> "离线示意稿 · 不需要 API Key。用于无网络 / 无凭证时走通完整创作流程（Task / Workflow / 持久化仍为真实实现）。"
         ProviderType.DEEPSEEK -> "DeepSeek 真实网关 · 需要 API Key。模型 ID 可自由填写（默认 deepseek-v4-flash）。"
         ProviderType.MIMO -> "MiMo 真实网关 · 需要 API Key。模型 ID 可自由填写（默认 mimo-v2.6-pro）。"
+        ProviderType.CUSTOM -> "自定义供应商 · OpenAI 兼容（/chat/completions），需要 Base URL、API Key 与模型列表。"
     }
 
     // ---- 自定义模型清单（UI 只经这些方法读写，避免两份表）----
 
     fun customModels(): List<CustomModel> = modelCatalog.read()
 
-    fun customModels(type: ProviderType): List<CustomModel> = modelCatalog.candidates(type)
+    fun customModels(type: ProviderType): List<CustomModel> =
+        if (type == ProviderType.CUSTOM) {
+            activeCustomProvider()?.models
+                ?.filter { it.enabled }
+                ?.map { CustomModel(provider = ProviderType.CUSTOM, modelId = it.modelId, label = it.label, enabled = true) }
+                ?: emptyList()
+        } else {
+            modelCatalog.candidates(type)
+        }
 
     fun addCustomModel(model: CustomModel): Boolean = modelCatalog.add(model).also { if (it) bumpCustomModels() }
 
@@ -390,6 +607,80 @@ class DesktopGraph @JvmOverloads private constructor(
 
     private fun bumpCustomModels() {
         _customModelsRevision.value += 1
+    }
+
+    // ---- 自定义供应商（用户添加的 OpenAI 兼容供应商）----
+
+    fun customProviders(): List<CustomProvider> = customProviderStore.read()
+
+    fun customProvider(id: String?): CustomProvider? = customProviderStore.find(id)
+
+    fun addCustomProvider(name: String, baseUrl: String): CustomProvider? =
+        customProviderStore.add(name, baseUrl)?.also { bumpCustomProviders() }
+
+    fun updateCustomProvider(updated: CustomProvider): Boolean {
+        val ok = customProviderStore.update(updated)
+        if (ok) {
+            bumpCustomProviders()
+            refreshProviderName()
+        }
+        return ok
+    }
+
+    /** 仅保存某个自定义供应商的 Key（不切换容器；创建表单用）。 */
+    fun saveCustomProviderKey(id: String, apiKey: String): Boolean =
+        runCatching { credentialStore.setApiKey(customCredentialKey(id), apiKey.trim()) }.isSuccess
+
+    fun removeCustomProvider(id: String): Boolean {
+        val wasActive = _provider.value == ProviderType.CUSTOM && _customProviderId.value == id
+        if (wasActive) {
+            _customProviderId.value = null
+            _modelId.value = null
+            if (!saveProviderConfig(ProviderType.MOCK)) return false
+        }
+        val removed = customProviderStore.remove(id)
+        if (!removed) return false
+        runCatching { credentialStore.clearApiKey(customCredentialKey(id)) }
+        bumpCustomProviders()
+        return true
+    }
+
+    fun addCustomProviderModel(providerId: String, model: CustomProviderModel): Boolean =
+        customProviderStore.addModel(providerId, model).also { if (it) bumpCustomProviders() }
+
+    fun addCustomProviderModel(providerId: String, modelId: String, label: String): Boolean =
+        addCustomProviderModel(providerId, CustomProviderModel(modelId, label.ifBlank { modelId }))
+
+    fun updateCustomProviderModel(
+        providerId: String,
+        originalId: String,
+        model: CustomProviderModel,
+    ): Boolean =
+        customProviderStore.updateModel(providerId, originalId, model).also { if (it) bumpCustomProviders() }
+
+    fun updateCustomProviderModel(
+        providerId: String,
+        originalId: String,
+        modelId: String,
+        label: String,
+        enabled: Boolean,
+    ): Boolean =
+        updateCustomProviderModel(
+            providerId,
+            originalId,
+            CustomProviderModel(modelId, label.ifBlank { modelId }, enabled),
+        )
+
+    fun removeCustomProviderModel(providerId: String, modelId: String): Boolean =
+        customProviderStore.removeModel(providerId, modelId).also { if (it) bumpCustomProviders() }
+
+    fun setCustomProviderModelEnabled(providerId: String, modelId: String, enabled: Boolean): Boolean =
+        customProviderStore.setModelEnabled(providerId, modelId, enabled).also { if (it) bumpCustomProviders() }
+
+    private fun bumpCustomProviders() {
+        _customProvidersRevision.value += 1
+        refreshProviderName()
+        refreshEffectiveModel()
     }
 
     /** 当前生效的 Provider 配置（测试与设置页只读投影）。 */

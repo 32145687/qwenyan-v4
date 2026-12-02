@@ -67,31 +67,36 @@ import com.qianyan.model.workspace.WorkspaceSelection
 private fun PageTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val palette = QianyanTheme.palette
     Row(
-        Modifier.fillMaxWidth().background(palette.surface).horizontalScroll(rememberScrollState())
-            .padding(start = QianyanDimens.PageX, end = QianyanDimens.PageX, top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = QianyanDimens.PageX, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tabs.forEachIndexed { index, label ->
             val on = index == selected
             val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             val hovered by source.collectIsHoveredAsState()
-            // 下划线宽度 = 标签自身宽度（IntrinsicSize.Max），否则 fillMaxWidth 会吞掉整行
-            Column(
-                Modifier.clickable(interactionSource = source, indication = null) { onSelect(index) }.width(IntrinsicSize.Max),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                    color = if (on || hovered) palette.text else palette.text3,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-                Box(
-                    Modifier.fillMaxWidth().height(2.dp)
-                        .background(if (on) palette.accent else androidx.compose.ui.graphics.Color.Transparent),
-                )
-            }
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                color = when {
+                    on -> palette.accent
+                    hovered -> palette.text
+                    else -> palette.text2
+                },
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(QianyanShapes.r))
+                    .background(
+                        when {
+                            on -> palette.selection
+                            hovered -> palette.hover
+                            else -> Color.Transparent
+                        },
+                    )
+                    .clickable(interactionSource = source, indication = null) { onSelect(index) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
     }
     HLine()

@@ -89,7 +89,6 @@ class DesktopWorkspaceTest {
         val graph = File("src/jvmMain/kotlin/com/qianyan/app/desktop/di/DesktopGraph.kt").readText()
         val main = File(mainFile).readText()
         val composer = File("$workspaceUiDir/TaskComposer.kt").readText()
-        val settings = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings/SettingsWindow.kt").readText()
         // 旧 Provider 弹窗已删除；模型提示的检查范围扩大到整个设置包（等价迁移，覆盖不减）
         val settingsSources = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings")
             .walkTopDown().filter { it.isFile && it.extension == "kt" }
@@ -99,7 +98,7 @@ class DesktopWorkspaceTest {
         // A-13：左栏页脚已删除，模型/Provider 只在 composer 与设置页呈现，主壳不得再收集模型 ID
         assertFalse("effectiveModel.collectAsState()" in main, "左栏已不承载模型 ID")
         assertTrue("effectiveModel.collectAsState()" in composer, "模型菜单必须收集模型 ID")
-        assertTrue("effectiveModel.collectAsState()" in settings, "设置页必须收集模型 ID")
+        assertTrue("effectiveModel.collectAsState()" in settingsSources, "设置页必须收集模型 ID")
         assertFalse("deepseek-reasoner" in settingsSources, "不得提示已退役模型")
     }
 
@@ -190,14 +189,15 @@ class DesktopWorkspaceTest {
         val code = composer.readText() + "\n" + reasoning.readText()
         assertTrue("思考能力" in code, "入口必须标注为思考能力")
         assertTrue("不会发送思考参数" in code, "必须向用户说明离线示意不会发送思考参数")
-        listOf("\"低\"", "\"标准\"", "\"高\"", "\"极高\"", "\"自动\"").forEach { level ->
+        listOf("\"标准\"", "\"极高\"", "\"自动\"").forEach { level ->
             assertFalse(level in code, "不得展示未落地的档位：$level")
         }
         // 已落地的形态：DeepSeek 四档 / MiMo 开关。
         listOf("ReasoningEffort.NONE", "ReasoningEffort.LOW", "ReasoningEffort.HIGH", "ReasoningEffort.MAX").forEach { effort ->
             assertTrue(effort in code, "缺少已落地思考档位：$effort")
         }
-        assertTrue("\"关\"" in code && "\"开\"" in code, "MiMo 第三级必须是两态开关")
+        assertTrue("\"关闭\"" in code && "\"开启\"" in code, "MiMo 第三级必须是两态开关")
+        assertTrue("\"低\"" in code && "\"高\"" in code && "\"最高\"" in code, "DeepSeek 四档中文标签必须落地")
         assertTrue("Slider(" in composer.readText(), "思考强度必须用滑块控件")
         assertTrue("思考强度" in composer.readText(), "滑块必须标注为思考强度")
     }
