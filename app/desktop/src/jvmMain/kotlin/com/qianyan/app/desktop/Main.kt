@@ -53,6 +53,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -111,6 +113,8 @@ import com.qianyan.app.desktop.ui.pages.WritePage
 import com.qianyan.app.desktop.ui.pages.shouldRefreshAfterBusy
 import com.qianyan.app.desktop.ui.settings.SettingsPanel
 import com.qianyan.app.desktop.ui.shortcutLabel
+import com.qianyan.provider.ProviderType
+import com.qianyan.provider.ReasoningEffort
 import com.qianyan.app.desktop.ui.statusLabel
 import com.qianyan.app.desktop.ui.theme.QianyanCodeStyle
 import com.qianyan.app.desktop.ui.theme.QianyanDimens
@@ -259,7 +263,34 @@ fun main() = application {
  */
 private fun handleShortcut(state: DesktopAppState, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
+    if (event.key == Key.F11) {
+        val active = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+        if (active is ComposeWindow) {
+            active.toggleFullscreen()
+            return true
+        }
+        return false
+    }
     val mod = if (isMac()) event.isMetaPressed else event.isCtrlPressed
+
+    if (mod && event.key == Key.T) {
+        val provider = state.graph.provider.value
+        if (provider == ProviderType.MOCK) {
+            state.toast("离线示意模型不提供思考能力")
+            return true
+        }
+        if (provider == ProviderType.CUSTOM) {
+            state.toast("自定义供应商的推理参数请在模型配置中设置")
+            return true
+        }
+        val target = if (state.graph.reasoningEffort() == ReasoningEffort.NONE) {
+            ReasoningEffort.HIGH
+        } else {
+            ReasoningEffort.NONE
+        }
+        state.chooseProviderModel(provider, reasoningEffort = target)
+        return true
+    }
 
     if (event.key == Key.Escape) {
         return when {
@@ -325,8 +356,14 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
     // BASE-2：启动时回收 lease 过期的后台任务调度条目（崩溃恢复；策略 = 续跑，幂等，重复启动回收 0）。
     // 只调 application 启动恢复入口（TaskQueueUseCases.recoverOnStartup），判定逻辑在应用层；
     // 在 IO 上跑 + runCatching，失败不阻断启动；不新增界面元素、不触发 UI 刷新（恢复只改调度层状态）。
+    // M-6（T-TASK-LIFECYCLE2）：lease 恢复之后清扫孤儿 Task——无队列条目的 PENDING/RUNNING
+    // → FAILED 收敛（error 带回收原因）；顺序 = 先 BASE-2 lease 恢复、后清扫（续跑条目已被队列
+    // 收编，清扫零误杀）；启动时刻阈值排除清扫跑完后新建的任务；幂等（二次启动清扫数 = 0）。
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { runCatching { state.container.taskQueue.recoverOnStartup() } }
+        withContext(Dispatchers.IO) {
+            runCatching { state.container.taskQueue.recoverOnStartup() }
+            runCatching { state.container.taskLifecycleSweeper.sweepOnStartup() }
+        }
     }
 
     // Workspace：当前对象变化 / 数据变化时重读 Inspector（只读投影）
@@ -500,7 +537,17 @@ private fun TopBar(state: DesktopAppState, window: ComposeWindow, onClose: () ->
                     color = palette.text3,
                     modifier = Modifier.padding(horizontal = 7.dp),
                 )
-                Text(state.nav.title, style = MaterialTheme.typography.bodySmall, color = palette.text2, maxLines = 1)
+                Box(
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(palette.soft)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        state.nav.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.text2,
+                        maxLines = 1,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
             }
 
@@ -521,6 +568,7 @@ private fun TopBar(state: DesktopAppState, window: ComposeWindow, onClose: () ->
             Spacer(Modifier.width(4.dp))
             SettingsButton(state)
             Spacer(Modifier.width(4.dp))
+            WindowControl(WinGlyph.FULLSCREEN, palette.text2) { window.toggleFullscreen() }
             WindowControl(WinGlyph.MINIMIZE, palette.text2) {
                 window.extendedState = window.extendedState or java.awt.Frame.ICONIFIED
             }
@@ -531,11 +579,39 @@ private fun TopBar(state: DesktopAppState, window: ComposeWindow, onClose: () ->
     HLine()
 }
 
-private enum class WinGlyph { MINIMIZE, MAXIMIZE, CLOSE }
+private enum class WinGlyph { FULLSCREEN, MINIMIZE, MAXIMIZE, CLOSE }
 
 private fun ComposeWindow.toggleMaximize() {
     val maximizing = (extendedState and java.awt.Frame.MAXIMIZED_BOTH) == 0
     extendedState = if (maximizing) java.awt.Frame.MAXIMIZED_BOTH else java.awt.Frame.NORMAL
+}
+
+/** 真全屏（连任务栏一起覆盖）；最大化仍只填工作区。 */
+private fun ComposeWindow.toggleFullscreen() {
+    val fullscreenKey = "qianyan.fullscreen"
+    val deviceKey = "qianyan.fullscreenDevice"
+    val isFullscreen = rootPane.getClientProperty(fullscreenKey) == true
+    if (isFullscreen) {
+        val enteredDevice = rootPane.getClientProperty(deviceKey) as? java.awt.GraphicsDevice
+        runCatching { enteredDevice?.fullScreenWindow = null }
+        // 全屏后 graphicsConfiguration 可能换成另一个 device；再把默认屏也清一次。
+        runCatching {
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.fullScreenWindow = null
+        }
+        rootPane.putClientProperty(fullscreenKey, false)
+        rootPane.putClientProperty(deviceKey, null)
+        return
+    }
+    val device = graphicsConfiguration?.device
+        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+    runCatching {
+        device.fullScreenWindow = this
+        rootPane.putClientProperty(fullscreenKey, true)
+        rootPane.putClientProperty(deviceKey, device)
+    }.onFailure {
+        // 个别窗口管理器不接受 fullScreenWindow；退化到最大化，至少可用。
+        toggleMaximize()
+    }
 }
 
 /* ---------------- 无边框窗口：四边 / 四角缩放 ---------------- */
@@ -645,6 +721,19 @@ private fun WindowControl(glyph: WinGlyph, tint: Color, danger: Boolean = false,
             val d = density
             val stroke = 1.2f * d
             when (glyph) {
+                WinGlyph.FULLSCREEN -> {
+                    val a = 1.5f * d
+                    val b = 10.5f * d
+                    val len = 3f * d
+                    drawLine(color, Offset(a, a), Offset(a + len, a), strokeWidth = stroke)
+                    drawLine(color, Offset(a, a), Offset(a, a + len), strokeWidth = stroke)
+                    drawLine(color, Offset(b, a), Offset(b - len, a), strokeWidth = stroke)
+                    drawLine(color, Offset(b, a), Offset(b, a + len), strokeWidth = stroke)
+                    drawLine(color, Offset(a, b), Offset(a + len, b), strokeWidth = stroke)
+                    drawLine(color, Offset(a, b), Offset(a, b - len), strokeWidth = stroke)
+                    drawLine(color, Offset(b, b), Offset(b - len, b), strokeWidth = stroke)
+                    drawLine(color, Offset(b, b), Offset(b, b - len), strokeWidth = stroke)
+                }
                 WinGlyph.MINIMIZE -> drawLine(color, Offset(1.5f * d, 6f * d), Offset(10.5f * d, 6f * d), strokeWidth = stroke)
                 WinGlyph.MAXIMIZE -> drawRect(
                     color,
@@ -735,25 +824,35 @@ private fun SettingsButton(state: DesktopAppState) {
         contentAlignment = Alignment.Center,
     ) {
         val tint = palette.text2
-        Canvas(Modifier.size(16.dp)) {
+        Canvas(Modifier.size(17.dp)) {
             val d = density
-            val stroke = 1.3f * d
-            val center = Offset(8f * d, 8f * d)
-            // 8 齿 + 双环：与 PanelToggleIcon / WinGlyph 同一 Canvas 线条画法
+            val stroke = 1.4f * d
+            val center = Offset(8.5f * d, 8.5f * d)
+            // 连续齿轮轮廓（8 齿 + 中心孔），与参考图的圆润齿形一致
+            val step = (2.0 * PI / 8).toFloat()
+            val outer = 7.3f * d
+            val inner = 5.1f * d
+            fun point(radius: Float, angle: Float): Offset =
+                Offset(center.x + cos(angle) * radius, center.y + sin(angle) * radius)
+            val gear = Path()
             repeat(8) { i ->
-                val angle = i * PI / 4.0
-                val cos = cos(angle).toFloat()
-                val sin = sin(angle).toFloat()
-                drawLine(
-                    tint,
-                    Offset(center.x + cos * 5.2f * d, center.y + sin * 5.2f * d),
-                    Offset(center.x + cos * 7.0f * d, center.y + sin * 7.0f * d),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
+                val a = (-PI / 2).toFloat() + i * step
+                val p1 = point(inner, a)
+                val p2 = point(outer, a + step * 0.14f)
+                val p3 = point(outer, a + step * 0.36f)
+                val p4 = point(inner, a + step * 0.50f)
+                if (i == 0) gear.moveTo(p1.x, p1.y) else gear.lineTo(p1.x, p1.y)
+                gear.lineTo(p2.x, p2.y)
+                gear.lineTo(p3.x, p3.y)
+                gear.lineTo(p4.x, p4.y)
             }
-            drawCircle(tint, radius = 4.4f * d, center = center, style = Stroke(stroke))
-            drawCircle(tint, radius = 1.5f * d, center = center, style = Stroke(stroke))
+            gear.close()
+            drawPath(
+                gear,
+                color = tint,
+                style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round),
+            )
+            drawCircle(tint, radius = 2.0f * d, center = center, style = Stroke(stroke))
         }
     }
 }
@@ -1038,7 +1137,7 @@ private fun ChapterDirectoryBlock(state: DesktopAppState) {
 
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         SectionLabel(
-            "章节目录",
+            if (chapters.isNotEmpty()) "章节目录 · ${chapters.size}" else "章节目录",
             Modifier.padding(horizontal = 20.dp),
             trailing = {
                 ActionButton("全部", ActionLevel.TEXT, true) { state.openWorkspace(Workspace.STORY, 1) }
@@ -1060,7 +1159,12 @@ private fun ChapterDirectoryBlock(state: DesktopAppState) {
             currentError != null -> Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
                 Text("章节目录读取失败", style = MaterialTheme.typography.bodySmall, color = palette.del)
                 Spacer(Modifier.height(3.dp))
-                Text(currentError, style = MaterialTheme.typography.labelSmall, color = palette.text3, maxLines = 2)
+                Text(
+                    com.qianyan.app.desktop.ui.userFacingErrorText(currentError) ?: currentError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.text3,
+                    maxLines = 2,
+                )
                 Spacer(Modifier.height(4.dp))
                 ActionButton("重试", ActionLevel.TEXT, true) { reloadKey++ }
             }
@@ -1078,7 +1182,7 @@ private fun ChapterDirectoryBlock(state: DesktopAppState) {
                 ActionButton("新建", ActionLevel.TEXT, !state.busy) { state.launchCreateFirstChapter() }
             }
             else -> {
-                chapters.take(8).forEach { chapter ->
+                chapters.take(20).forEach { chapter ->
                     ListRow(
                         title = chapterTitleOnly(chapter.title).ifBlank { "未命名" },
                         index = chapter.order.toString().padStart(2, '0'),
@@ -1094,10 +1198,10 @@ private fun ChapterDirectoryBlock(state: DesktopAppState) {
                         },
                     )
                 }
-                if (chapters.size > 8) {
+                if (chapters.size > 20) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
                         ActionButton(
-                            "还有 ${chapters.size - 8} 章 · 查看全部",
+                            "还有 ${chapters.size - 20} 章 · 查看全部",
                             ActionLevel.TEXT,
                             true,
                         ) { state.openWorkspace(Workspace.STORY, 1) }
@@ -1110,18 +1214,57 @@ private fun ChapterDirectoryBlock(state: DesktopAppState) {
 
 @Composable
 private fun MaterialsBlock(state: DesktopAppState) {
+    val palette = QianyanTheme.palette
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         SectionLabel("人物与世界观", Modifier.padding(horizontal = 20.dp))
         ListRow(
             title = "人物",
             horizontalPadding = 10.dp,
+            leading = { MaterialGlyphIcon(MaterialGlyph.PERSON, palette.text2) },
             onClick = { state.openWorkspace(Workspace.MATERIALS, 0) },
         )
         ListRow(
             title = "世界观",
             horizontalPadding = 10.dp,
+            leading = { MaterialGlyphIcon(MaterialGlyph.WORLD, palette.text2) },
             onClick = { state.openWorkspace(Workspace.MATERIALS, 1) },
         )
+    }
+}
+
+private enum class MaterialGlyph { PERSON, WORLD }
+
+@Composable
+private fun MaterialGlyphIcon(glyph: MaterialGlyph, tint: Color) {
+    Canvas(Modifier.size(16.dp)) {
+        val d = density
+        val stroke = 1.3f * d
+        fun p(x: Float, y: Float) = Offset(x * d, y * d)
+        when (glyph) {
+            MaterialGlyph.PERSON -> {
+                drawCircle(tint, radius = 2.6f * d, center = p(8f, 5f), style = Stroke(stroke))
+                drawArc(
+                    tint,
+                    startAngle = 200f,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = p(3.5f, 8.2f),
+                    size = Size(9f * d, 7f * d),
+                    style = Stroke(stroke),
+                )
+            }
+
+            MaterialGlyph.WORLD -> {
+                drawCircle(tint, radius = 5.3f * d, center = p(8f, 8f), style = Stroke(stroke))
+                drawLine(tint, p(2.9f, 8f), p(13.1f, 8f), strokeWidth = stroke)
+                drawOval(
+                    tint,
+                    topLeft = p(5.4f, 2.7f),
+                    size = Size(5.2f * d, 10.6f * d),
+                    style = Stroke(stroke),
+                )
+            }
+        }
     }
 }
 
@@ -1228,12 +1371,24 @@ private fun StatusBar(state: DesktopAppState) {
             StatusDot()
             StatusText("变更 无待确认变更")
         } else {
-            StatusText(if (s.chapter != "—") "${s.chapter} · ${s.words} 字" else "未选择章节")
+            val selectedChapterLabel = state.workspace.selection?.chapterId?.let { id ->
+                state.workspace.candidates.firstOrNull { it.selection.chapterId == id }?.label
+            }
+            StatusText(
+                when {
+                    s.chapter != "—" && s.words.any { it.isDigit() } -> "${s.chapter} · ${s.words} 字"
+                    s.chapter != "—" -> s.chapter
+                    selectedChapterLabel != null -> selectedChapterLabel
+                    else -> "未选择章节"
+                },
+            )
             StatusDot()
-            // 真实保存状态（未保存 / 已保存 / 无草稿），不写"已同步"这类不存在的承诺
-            StatusText("保存 ${s.save}")
+            StatusText("保存 ${s.save}", if ("未保存" in s.save) palette.accent else palette.text2)
             StatusDot()
-            StatusText("待确认 ${s.pending}")
+            StatusText(
+                "待确认 ${s.pending}",
+                if (s.pending != "0" && s.pending != "—") palette.accent else palette.text2,
+            )
             // O-99：StatusBar 之前从不渲染 StatusInfo.task，导致「上一轮已拒绝」等文案真机不可见。
             val taskLabel = statusTaskLabel(s.task, state.busy)
             if (taskLabel != null) {

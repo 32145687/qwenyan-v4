@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -28,10 +30,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,12 +49,10 @@ import com.qianyan.app.desktop.ui.HLine
 import com.qianyan.app.desktop.ui.LoadingState
 import com.qianyan.app.desktop.ui.Workspace
 import com.qianyan.app.desktop.ui.ProseSize
-import com.qianyan.app.desktop.ui.chapterTitleOnly
 import com.qianyan.app.desktop.ui.exportChapterToTxt
 import com.qianyan.app.desktop.ui.formatCount
 import com.qianyan.app.desktop.ui.shortTime
 import com.qianyan.app.desktop.ui.statusLabel
-import com.qianyan.app.desktop.ui.theme.QianyanChapterStyle
 import com.qianyan.app.desktop.ui.theme.QianyanCodeStyle
 import com.qianyan.app.desktop.ui.theme.QianyanDimens
 import com.qianyan.app.desktop.ui.theme.QianyanFonts
@@ -162,6 +165,9 @@ fun WritePage(state: DesktopAppState) {
     }
     ui = s
 
+    val paperScroll = rememberScrollState()
+    LaunchedEffect(chapterId) { paperScroll.scrollTo(0) }
+
     // 稿纸样式（衬线 + 行距；字号来自用户在「设置 · 写作 · 排版」或 ··· 菜单中的选择）
     val prose = qianyanProseStyle(state.proseSize.size.sp)
 
@@ -175,7 +181,14 @@ fun WritePage(state: DesktopAppState) {
         )
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .shadow(2.dp, RoundedCornerShape(QianyanShapes.r3), clip = false)
+            .clip(RoundedCornerShape(QianyanShapes.r3))
+            .background(palette.raised)
+            .border(1.dp, palette.line, RoundedCornerShape(QianyanShapes.r3)),
+    ) {
         ChapterBar(
             state = state,
             chapter = chapter,
@@ -245,13 +258,14 @@ fun WritePage(state: DesktopAppState) {
 
             chapter == null -> Box(Modifier.fillMaxSize().padding(QianyanDimens.PageX)) { LoadingState() }
 
-            else -> Box(Modifier.fillMaxSize()) {
+            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    Modifier.fillMaxHeight()
+                        .widthIn(max = QianyanDimens.EditorWidth)
+                        .fillMaxWidth()
+                        .verticalScroll(paperScroll)
+                        .padding(start = 62.dp, end = 62.dp, top = 40.dp, bottom = 40.dp),
                 ) {
-                    Spacer(Modifier.height(28.dp))
-
                     // T-O82-F：失败可见 —— 最近一次写作 / 改写失败时，在编辑器上方常驻原因 + 重试。
                     ui.failure?.let { summary ->
                         FailureBanner(
@@ -262,77 +276,81 @@ fun WritePage(state: DesktopAppState) {
                         Spacer(Modifier.height(16.dp))
                     }
 
-                    // 稿纸：白色纸面 + 极轻投影，放在暖白工作台上（视觉焦点是正文本身）
-                    Column(
-                        Modifier.width(QianyanDimens.EditorWidth)
-                            .shadow(2.dp, RoundedCornerShape(QianyanShapes.r3), clip = false)
-                            .clip(RoundedCornerShape(QianyanShapes.r3))
-                            .background(palette.raised)
-                            .border(1.dp, palette.line, RoundedCornerShape(QianyanShapes.r3))
-                            .padding(start = 62.dp, end = 62.dp, top = 52.dp, bottom = 56.dp),
-                    ) {
+                    // DSH-07R：流式增量只显示在候选区（带光标）；正文编辑器绑定不变。
+                    ui.streamingPreview?.let { preview ->
+                        StreamingPreview(preview, prose)
+                        Spacer(Modifier.height(20.dp))
+                    }
+
+                    // BASE-M-5 R3：未提交 WorkingDraft 候选预览（呈现缺口修补）——
+                    // 修复 M-1 真机「候选消失（正文 0 字）」误导：候选持久化在 WorkingDraft，
+                    // 未提交前在此预览（口径与「仅预览，尚未写入正文」横幅一致，不伪装已提交）。
+                    val workingCandidate = ui.workingCandidatePreview
+                    if (ui.streamingPreview == null && !ui.waitingForUser && !workingCandidate.isNullOrBlank()) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(palette.surface, RoundedCornerShape(10.dp))
+                                .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(16.dp),
+                        ) {
+                            Text(
+                                "未提交候选 · 预览",
+                                style = prose.copy(color = palette.text3),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                workingCandidate.take(600),
+                                style = prose.copy(color = palette.text),
+                            )
+                            if (workingCandidate.length > 600) {
+                                Spacer(Modifier.height(6.dp))
+                                Text("…（候选完整内容以正式审批为准）", style = prose.copy(color = palette.text3))
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+
+                    val proposal = ui.pendingProposal
+                    if (ui.waitingForUser && proposal != null) {
+                        PendingProposalReview(proposal)
+                    } else {
+                        BasicTextField(
+                            value = ui.draftContent,
+                            onValueChange = { controller?.onContentChange(it) },
+                            textStyle = prose.copy(color = palette.text),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                if (ui.draftContent.isEmpty()) {
+                                    Text(
+                                        "本章还没有正文。点「继续写」让 Qianyan 起草，或直接在这里开始写。",
+                                        style = prose.copy(color = palette.text3),
+                                    )
+                                }
+                                inner()
+                            },
+                        )
+                    }
+
+                    Spacer(Modifier.height(32.dp))
+                    HLine()
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         Text(
-                            "Chapter ${chapter?.order ?: 0}",
-                            style = MaterialTheme.typography.labelSmall,
+                            "本章 ${formatCount(wordCount(ui.draftContent))} 字",
+                            style = QianyanCodeStyle,
                             color = palette.text3,
-                            letterSpacing = 1.1.sp,
                         )
-                        Spacer(Modifier.height(13.dp))
                         Text(
-                            chapter?.title?.let { chapterTitleOnly(it) }?.ifBlank { "未命名" } ?: "",
-                            style = QianyanChapterStyle,
-                            color = palette.text,
+                            if (ui.dirty) "未保存" else if (ui.hasDraft) "已保存" else "无草稿",
+                            style = QianyanCodeStyle,
+                            color = palette.text3,
                         )
-                        Spacer(Modifier.height(26.dp))
-
-                        // DSH-07R：流式增量只显示在候选区（带光标）；正文编辑器绑定不变。
-                        ui.streamingPreview?.let { preview ->
-                            StreamingPreview(preview, prose)
-                            Spacer(Modifier.height(20.dp))
-                        }
-
-                        val proposal = ui.pendingProposal
-                        if (ui.waitingForUser && proposal != null) {
-                            PendingProposalReview(proposal)
-                        } else {
-                            BasicTextField(
-                                value = ui.draftContent,
-                                onValueChange = { controller?.onContentChange(it) },
-                                textStyle = prose.copy(color = palette.text),
-                                cursorBrush = SolidColor(palette.accent),
-                                modifier = Modifier.fillMaxWidth(),
-                                decorationBox = { inner ->
-                                    if (ui.draftContent.isEmpty()) {
-                                        Text(
-                                            "本章还没有正文。点「继续写」让 Qianyan 起草，或直接在这里开始写。",
-                                            style = prose.copy(color = palette.text3),
-                                        )
-                                    }
-                                    inner()
-                                },
-                            )
-                        }
-
-                        Spacer(Modifier.height(32.dp))
-                        HLine()
-                        Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Text(
-                                "本章 ${formatCount(wordCount(ui.draftContent))} 字",
-                                style = QianyanCodeStyle,
-                                color = palette.text3,
-                            )
-                            Text(
-                                if (ui.dirty) "未保存" else if (ui.hasDraft) "已保存" else "无草稿",
-                                style = QianyanCodeStyle,
-                                color = palette.text3,
-                            )
-                        }
                     }
 
                     Spacer(Modifier.height(18.dp))
                     KnowledgeUpdateCard(knowledgeUpdate, latestKu)
-                    Spacer(Modifier.height(56.dp))
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -413,7 +431,7 @@ private fun ruleSkipLabel(reason: VocabularyRuleSkipReason): String = when (reas
 private fun FailureBanner(summary: String, enabled: Boolean, onRetry: () -> Unit) {
     val palette = QianyanTheme.palette
     Row(
-        Modifier.width(QianyanDimens.EditorWidth)
+        Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(QianyanShapes.r3))
             .background(palette.delSoft)
             .border(1.dp, palette.del.copy(alpha = 0.55f), RoundedCornerShape(QianyanShapes.r3))
@@ -560,6 +578,7 @@ private fun selectionFor(state: DesktopAppState, chapter: Chapter): WorkspaceSel
  * 即既有 Human Gate 决议路径），否则是「继续写」。两者**不是同一个回调**：
  * 「通过确认」决议闸门，「继续写」只推进一步；用 advance 去"通过"会命中同一 PENDING gate 而无副作用。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ChapterBar(
     state: DesktopAppState,
@@ -580,6 +599,10 @@ private fun ChapterBar(
     onConfirmFinal: () -> Unit,
 ) {
     val palette = QianyanTheme.palette
+    val density = LocalDensity.current
+    val windowInfo = LocalWindowInfo.current
+    // 窄窗口下把「让 Qianyan 修改」压成「修改」，否则章节标题会被按钮挤出省略。
+    val compact = with(density) { windowInfo.containerSize.width.toDp() } < 1200.dp
 
     // O-108（方案 D）：批准整链（含同步 KU）可能数十秒，进行态用本地秒数计时（不改任何业务状态）。
     var approvalSeconds by remember { mutableStateOf(0) }
@@ -625,7 +648,7 @@ private fun ChapterBar(
             } else {
                 ActionButton("保存", ActionLevel.SECONDARY, ui.canSave, onSave)
                 Spacer(Modifier.width(8.dp))
-                ActionButton("让 Qianyan 修改", ActionLevel.SECONDARY, ui.canRewrite, onRewrite)
+                ActionButton(if (compact) "修改" else "让 Qianyan 修改", ActionLevel.SECONDARY, ui.canRewrite, onRewrite)
                 Spacer(Modifier.width(8.dp))
                 ActionButton("继续写", ActionLevel.PRIMARY, ui.canGenerate, onContinue)
             }
@@ -754,7 +777,7 @@ private fun MenuPending(label: String, useCase: String) {
 private fun KnowledgeUpdateCard(summary: WritingMemorySummary?, latest: LatestKnowledgeUpdate?) {
     val palette = QianyanTheme.palette
     Column(
-        Modifier.width(QianyanDimens.EditorWidth)
+        Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(QianyanShapes.r3))
             .background(palette.raised)
             .border(1.dp, palette.line, RoundedCornerShape(QianyanShapes.r3))

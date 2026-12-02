@@ -536,6 +536,10 @@ class WorkflowOrchestrator(
      */
     private fun executeRevision(wf: Workflow, step: WorkflowStep): WorkflowRunResult {
         val attemptNo = (workflowRepository.listAttempts(step.stepId).size) + 1
+        // BASE-M-5 · 相位级进度可见性（等效事件，零契约变更）：REVISION 进入执行即置 RUNNING
+        //（durable 步骤状态）——长生成期间 UI/仓储可辨识「执行中 vs 未开始」；完成/失败由
+        // 既有收敛路径覆写。不改变 runForward 步骤扫描语义（RUNNING 同属未完成）。
+        updateStep(step.copy(status = WorkflowStepStatus.RUNNING))
         val attempt = createAttempt(step, attemptNo)
         val chapterId = step.chapterId
         return try {

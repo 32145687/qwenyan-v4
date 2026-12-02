@@ -3,7 +3,9 @@ package com.qianyan.storage.repository
 import com.qianyan.model.TaskId
 import com.qianyan.model.task.Checkpoint
 import com.qianyan.model.task.Task
+import com.qianyan.model.task.TaskStatus
 import com.qianyan.storage.db.QianyanDb
+import kotlinx.datetime.Instant
 
 /** [TaskRepository] 的 SQLDelight + SQLite JDBC 实现。 */
 class SqliteTaskRepository(
@@ -90,6 +92,17 @@ class SqliteTaskRepository(
     override fun findCheckpointsByStage(stage: String, limit: Long): List<Checkpoint> =
         db.taskQueries.selectCheckpointsByStage(stage, limit).executeAsList()
             .map { StorageMappers.dbCheckpoint(it) }
+
+    /**
+     * M-6 · 启动清扫候选查询（Task.sq `selectNonTerminalTasksBefore`）：状态与阈值全参数绑定
+     * （无字符串拼接）；PAUSED/终态不在射程（见接口 KDoc）。
+     */
+    override fun findNonTerminalTasks(createdBefore: Instant): List<Task> =
+        db.taskQueries.selectNonTerminalTasksBefore(
+            state_a = TaskStatus.PENDING.name,
+            state_b = TaskStatus.RUNNING.name,
+            created_before = createdBefore.toEpochMilliseconds(),
+        ).executeAsList().map { StorageMappers.dbTask(it) }
 
     private fun mapWriteError(e: Throwable): Throwable {
         val msg = e.message.orEmpty()

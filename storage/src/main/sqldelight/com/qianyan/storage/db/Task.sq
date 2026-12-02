@@ -59,3 +59,11 @@ SELECT * FROM Checkpoint WHERE task_id = :task_id ORDER BY revision DESC LIMIT 1
 
 selectCheckpointsByStage:
 SELECT * FROM Checkpoint WHERE stage = :stage ORDER BY created_at DESC LIMIT :limit;
+
+-- M-6 · T-TASK-LIFECYCLE2 · 启动清扫候选查询（只读 SELECT，**零 schema**——不加列/不加表/不改 user_version）。
+-- 非终态（PENDING/RUNNING）且创建早于阈值（:created_before，epoch 毫秒）的 Task。
+-- 状态走绑定参数（:state_a/:state_b，调用方传 TaskStatus 枚举名），PAUSED（活跃任务）与终态天然排除；
+-- 括号保证 OR 与 AND 的优先级正确。
+selectNonTerminalTasksBefore:
+SELECT * FROM Task
+WHERE (status = :state_a OR status = :state_b) AND created_at <= :created_before;

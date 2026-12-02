@@ -73,6 +73,13 @@ data class WriterUiState(
     val pendingGateDecision: HumanDecision? = null,
     /** AI 候选审查投影（原文 / 候选 / Diff）；仅在 Gate PENDING 时非空。 */
     val pendingProposal: WriterPendingProposal? = null,
+    /**
+     * BASE-M-5 R3 · **未提交 WorkingDraft 候选预览**（呈现缺口修补）：章节存在未提交 AI 候选
+     * （WorkingDraft status=WORKING，无 Gate 绑定）时的正文预览；null = 无候选。
+     * 与 [streamingPreview]（生成中的临时流式缓冲）语义不同：本字段来自 durable 工作区，
+     * 跨重启仍可投影。不伪装已提交（口径与「仅预览，尚未写入正文」横幅一致）。
+     */
+    val workingCandidatePreview: String? = null,
     val revisionCount: Int = 0,
     val error: String? = null,
     /**

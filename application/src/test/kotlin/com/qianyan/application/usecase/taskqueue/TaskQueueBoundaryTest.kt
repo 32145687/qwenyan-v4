@@ -55,15 +55,40 @@ class TaskQueueBoundaryTest {
             .filter { it.startsWith("import com.qianyan.storage") }
             .map { it.removePrefix("import ").trim() }
 
+        // M-6（T-TASK-LIFECYCLE2，白名单已批）：启动清扫器 TaskLifecycleSweeper 依赖 TaskRepository
+        // ——清扫对象即 Task 表非终态行（走仓储接口，仍不直连 SQLDelight / SQLite）；期望集合从
+        // I13 单仓储扩为两仓储（去重计数，TaskQueueRepository 被 queue 与 sweeper 各 import 一次）。
+        // 「调度器官不得依赖 TaskRepository」的类级负面断言收敛到下方新用例。
         assertEquals(
-            listOf("com.qianyan.storage.repository.TaskQueueRepository"),
-            storageImports.sorted(),
-            "队列只允许依赖自身的调度条目仓储（不得直连 TaskRepository / SQLDelight / SQLite）",
+            setOf(
+                "com.qianyan.storage.repository.TaskQueueRepository",
+                "com.qianyan.storage.repository.TaskRepository",
+            ),
+            storageImports.toSet(),
+            "队列目录只允许依赖调度条目仓储与清扫器所需的 Task 仓储（不得直连 SQLDelight / SQLite）",
         )
         listOf(
-            "TaskRepository", "ChapterRepository", "NovelRepository", "DraftRepository", "WorkflowRepository",
+            "ChapterRepository", "NovelRepository", "DraftRepository", "WorkflowRepository",
             "CommitHistoryRepository", "AgentSessionRepository", "ProjectStateRepository",
         ).forEach { token -> assertTrue(token !in code, "队列不得直连 '$token'（必须经 Application 能力）") }
+    }
+
+    /** M-6 新用例（I13 原意保真）：调度器官不得依赖 Task 表仓储；TaskRepository 仅限清扫器。 */
+    @Test
+    fun `queue scheduling organs never import the task repository`() {
+        // TaskQueueOrdering 在 core/model（非本目录）；目录内调度器官 = UseCases + Worker
+        listOf("TaskQueueUseCases.kt", "TaskWorker.kt").forEach { file ->
+            val code = java.io.File("$queueDir/$file").readText()
+            assertTrue(
+                "com.qianyan.storage.repository.TaskRepository" !in code,
+                "$file 是调度器官，不得依赖 TaskRepository（Task 生命周期一律经 TaskManagerUseCases）",
+            )
+        }
+        assertTrue(
+            "com.qianyan.storage.repository.TaskRepository" in
+                java.io.File("$queueDir/TaskLifecycleSweeper.kt").readText(),
+            "TaskLifecycleSweeper 是 taskqueue 目录内唯一合法的 TaskRepository 依赖方（清扫编排）",
+        )
     }
 
     @Test

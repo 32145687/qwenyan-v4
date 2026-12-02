@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +30,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +58,8 @@ import com.qianyan.app.desktop.ui.shortcutLabel
 import com.qianyan.app.desktop.ui.theme.QianyanCodeStyle
 import com.qianyan.app.desktop.ui.theme.QianyanShapes
 import com.qianyan.app.desktop.ui.theme.QianyanTheme
+import com.qianyan.app.desktop.ui.userFacingErrorText
+import com.qianyan.app.desktop.ui.userFacingMessageText
 import com.qianyan.app.desktop.ui.workspace.TaskComposer
 import com.qianyan.model.novelagent.NovelAgentApprovalState
 import com.qianyan.model.novelagent.NovelAgentErrorCodes
@@ -168,16 +176,25 @@ fun AgentPage(state: DesktopAppState) {
                 }
             }
             HLine()
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
-                Box(Modifier.align(Alignment.Center).widthIn(max = 706.dp).fillMaxWidth()) {
-                    TaskComposer(state, input, { state.creationDraft = it }, ::submit)
-                }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
                 if (shouldShowUnselectedChapterHint(
                         state.novel != null,
                         state.workspace.selection?.chapterId != null,
                     )
                 ) {
-                    UnselectedChapterHint(state)
+                    Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 706.dp).fillMaxWidth()) {
+                        UnselectedChapterHint(state)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 706.dp).fillMaxWidth()) {
+                    TaskComposer(state, input, { state.creationDraft = it }, ::submit)
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 706.dp).fillMaxWidth()) {
+                    ComposerHint()
                 }
             }
         }
@@ -211,23 +228,28 @@ internal fun shouldShowUnselectedChapterHint(novelOpen: Boolean, hasChapterSelec
 @Composable
 private fun UnselectedChapterHint(state: DesktopAppState) {
     val palette = QianyanTheme.palette
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            "未选章节：大纲 / 人物 / 世界观类任务可直接下达；写作类任务需要章节。",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.text3,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(QianyanShapes.r3))
+            .background(palette.surface)
+            .border(1.dp, palette.line, RoundedCornerShape(QianyanShapes.r3))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "未选章节：大纲 / 人物 / 世界观类任务可直接下达；写作类任务需要章节。",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.text3,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            ActionButton("创建第一章", ActionLevel.SECONDARY, !state.busy) { state.launchCreateFirstChapter() }
+        }
         Spacer(Modifier.height(6.dp))
-        ActionButton("创建第一章", ActionLevel.SECONDARY, !state.busy) { state.launchCreateFirstChapter() }
-        Spacer(Modifier.height(8.dp))
         Text(
             "① 直接下达大纲 / 人物 / 世界观任务　② 大纲就绪后到「故事 · 章节」创建章节　③ 选章写正文（保存首稿或继续写）",
             style = MaterialTheme.typography.labelSmall,
             color = palette.text3,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -237,48 +259,74 @@ private fun UnselectedChapterHint(state: DesktopAppState) {
 @Composable
 private fun MessageBlock(message: CreationMessage) {
     val palette = QianyanTheme.palette
-    val isUser = message.role == CreationMessageRole.USER
-
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(
-            when (message.role) {
-                CreationMessageRole.USER -> "你"
-                CreationMessageRole.ERROR -> "错误"
-                CreationMessageRole.ASSISTANT -> "千言"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.text3,
-        )
-        Spacer(Modifier.height(4.dp))
-        when {
-            isUser -> Column(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(QianyanShapes.r3))
-                    .background(palette.soft)
-                    .padding(12.dp),
+    when (message.role) {
+        CreationMessageRole.USER -> Row(
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Column(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(0.86f),
+                horizontalAlignment = Alignment.End,
             ) {
-                Text(message.text, style = MaterialTheme.typography.bodyLarge, color = palette.text)
-            }
-
-            message.role == CreationMessageRole.ERROR -> Text(
-                message.text,
-                style = MaterialTheme.typography.bodyLarge,
-                color = palette.del,
-            )
-
-            else -> Row(Modifier.fillMaxWidth()) {
+                Text("你", style = MaterialTheme.typography.labelSmall, color = palette.text3)
+                Spacer(Modifier.height(4.dp))
                 Box(
-                    Modifier.width(2.dp).heightIn(min = 22.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(palette.accentSoft),
-                )
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) {
+                    Modifier.clip(RoundedCornerShape(QianyanShapes.r3))
+                        .background(palette.selection)
+                        .padding(12.dp),
+                ) {
                     Text(message.text, style = MaterialTheme.typography.bodyLarge, color = palette.text)
-                    message.detail?.let {
-                        Spacer(Modifier.height(4.dp))
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = palette.text3)
-                    }
+                }
+            }
+        }
+
+        CreationMessageRole.ERROR -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Box(
+                Modifier.width(3.dp).heightIn(min = 22.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(palette.del),
+            )
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text("错误", style = MaterialTheme.typography.labelSmall, color = palette.del)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    userFacingErrorText(message.text) ?: message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.del,
+                )
+                message.detail?.let {
+                    Spacer(Modifier.height(3.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = palette.text3)
+                }
+            }
+        }
+
+        else -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Box(
+                Modifier.size(22.dp).clip(CircleShape)
+                    .background(palette.accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "千",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("千言", style = MaterialTheme.typography.labelSmall, color = palette.text3)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    userFacingMessageText(message.text),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.text,
+                )
+                message.detail?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = palette.text3)
                 }
             }
         }
@@ -325,7 +373,10 @@ private fun AgentResultCard(state: DesktopAppState) {
                     "已提交 Canonical（commit=${commitId.value}）；可执行只读收敛检查。"
                 approvalState == NovelAgentApprovalState.BRIDGED ->
                     "已进入正式审批：请在「正文」页对该章节的待确认提案执行批准或拒绝。"
-                else -> "未进入正式审批：${result.failure?.detail ?: "候选已保留"}。"
+                else -> {
+                    val reason = userFacingErrorText(result.failure?.detail) ?: "候选已保留"
+                    "未进入正式审批：$reason"
+                }
             },
             style = MaterialTheme.typography.bodyMedium,
             color = palette.text,
@@ -348,8 +399,28 @@ private fun AgentResultCard(state: DesktopAppState) {
                     state.launchConvergenceReview()
                 }
                 approvalState == NovelAgentApprovalState.UNBRIDGED -> {
-                    ActionButton("重试接入审批", ActionLevel.SECONDARY, true) { state.retryAgentBridge() }
-                    ActionButton("丢弃候选", ActionLevel.TEXT, true) { state.discardAgentCandidate() }
+                    // BASE-M-5 R2 · 恢复入口改线：章节工作流有在途未完成步骤（如 REVISION-pending，
+                    // 长 LLM 修订执行中）时，proposeRewrite 必拒（WorkflowOrchestrator :205-217）——
+                    // 改调 facade.resume（runForward 驱动 REVISION → … → 人工门收敛）；仅当无在途
+                    // 步骤时才重试桥接（proposeRewrite）。分支以 durable Workflow 进度投影判定。
+                    val scope = rememberCoroutineScope()
+                    val taskChapterId = state.lastAgentRequest?.activeChapterId
+                    val revising = taskChapterId != null && runCatching {
+                        state.container.workflowFacade.getChapterProgress(taskChapterId).phase ==
+                            com.qianyan.application.usecase.workflow.ChapterPhase.REVISING
+                    }.getOrDefault(false)
+                    if (revising) {
+                        ActionButton("继续推进修订（REVISION）", ActionLevel.SECONDARY, !state.busy) {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching { state.container.workflowFacade.resume(taskChapterId) }
+                                    .onFailure { state.toast("推进失败：${it.message ?: it::class.simpleName}") }
+                                withContext(Dispatchers.Main) { state.refreshAgentCandidate() }
+                            }
+                        }
+                    } else {
+                        ActionButton("重试接入审批", ActionLevel.SECONDARY, true) { state.retryAgentBridge() }
+                        ActionButton("丢弃候选", ActionLevel.TEXT, true) { state.discardAgentCandidate() }
+                    }
                 }
                 approvalState == NovelAgentApprovalState.BRIDGED -> ActionButton(
                     "去正文处理",
@@ -556,7 +627,11 @@ private fun ExecutionTracePanel(state: com.qianyan.app.desktop.ui.DesktopAppStat
                             color = palette.text2,
                         )
                         row.error?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = palette.del)
+                            Text(
+                                userFacingErrorText(it) ?: return@let,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.del,
+                            )
                         }
                         row.toolCalls.forEach { tool ->
                             Text("↳ $tool", style = MaterialTheme.typography.labelSmall, color = palette.text3)

@@ -45,6 +45,7 @@ import com.qianyan.application.usecase.txt.TxtUseCases
 import com.qianyan.application.usecase.task.TaskManagerUseCases
 import com.qianyan.application.usecase.task.TaskRunner
 import com.qianyan.application.usecase.taskqueue.TaskExecutor
+import com.qianyan.application.usecase.taskqueue.TaskLifecycleSweeper
 import com.qianyan.application.usecase.taskqueue.TaskQueueUseCases
 import com.qianyan.application.usecase.taskqueue.TaskWorker
 import com.qianyan.application.usecase.workspace.WorkspaceUseCases
@@ -594,6 +595,18 @@ class ApplicationContainer(
         get() = TaskWorker(workerId = LOCAL_WORKER_ID, queue = taskQueue, executors = taskExecutors())
 
     /**
+     * M-6 · 启动清扫器（T-TASK-LIFECYCLE2）：回收**无队列条目**的崩溃遗留内联任务
+     * （PENDING/RUNNING → FAILED 收敛，error 带回收原因）；有队列条目者归 BASE-2 lease 恢复。
+     * 无状态（判定事实全在 Task / TaskQueueItem 表），每次访问新建（与本容器其他 UseCase 一致）。
+     */
+    val taskLifecycleSweeper: TaskLifecycleSweeper
+        get() = TaskLifecycleSweeper(
+            taskRepository = taskRepository,
+            queueRepository = taskQueueRepository,
+            taskManager = tasks,
+        )
+
+    /**
      * I13 · 后台执行能力映射：**只注册当前真实需要的 kind**（不提前加入未来功能，§10）。
      *
      *  - [TaskKind.PROJECT_INDEX_REBUILD] → 既有 I12 `ProjectIndexUseCases.rebuild(...)`（只调用，不重写）；
@@ -698,6 +711,7 @@ class ApplicationContainer(
             orchestrator = workflowOrchestrator,
             workflowService = workflowService,
             postCommitFinalizerProvider = { postCommitFinalizer },
+            workingDrafts = workingDrafts,
             errorMapper = errorMapper,
         )
 

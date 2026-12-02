@@ -3,6 +3,7 @@ package com.qianyan.storage.repository
 import com.qianyan.model.TaskId
 import com.qianyan.model.task.Checkpoint
 import com.qianyan.model.task.Task
+import kotlinx.datetime.Instant
 
 /**
  * Task / Checkpoint 持久化仓储（领域语义，不暴露 SQLDelight 生成类型）。
@@ -41,4 +42,11 @@ interface TaskRepository {
 
     /** 按 stage 查询最近 [limit] 条 Checkpoint（跨 Task，created_at 倒序；O-08 按作品定位 KU 结果）。 */
     fun findCheckpointsByStage(stage: String, limit: Long): List<Checkpoint>
+
+    /**
+     * M-6 · 启动清扫候选查询（只读 SELECT，零 schema）：status ∈ {PENDING, RUNNING} 且
+     * created_at <= [createdBefore] 的 Task。PAUSED 属活跃任务不在列；终态天然排除；
+     * 阈值即「启动时刻已存在」防线——晚于阈值的新建任务永不返回（SQL 全参数绑定）。
+     */
+    fun findNonTerminalTasks(createdBefore: Instant): List<Task>
 }

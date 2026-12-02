@@ -48,6 +48,8 @@ class ChapterWorkflowFacade(
     private val orchestrator: WorkflowOrchestrator,
     private val workflowService: WorkflowService,
     private val postCommitFinalizerProvider: () -> PostCommitFinalizer,
+    /** BASE-M-5 R3 · 未提交候选预览取数（WorkingDraft 工作区；di 注入）。 */
+    private val workingDrafts: com.qianyan.application.usecase.draft.WorkingDraftUseCases,
     errorMapper: ErrorMapper,
 ) : ChapterWorkflowGateway, UseCase(errorMapper) {
 
@@ -104,6 +106,29 @@ class ChapterWorkflowFacade(
     override fun getChapterProgress(chapterId: ChapterId): ChapterWorkflowProgress {
         val wf = findWorkflowByChapter(chapterId) ?: return ChapterWorkflowProgress.blank(chapterId)
         return project(wf)
+    }
+
+    /**
+     * BASE-M-5 R3 · 未提交 AI 候选预览（呈现用；只读）。
+     *
+     * 来源 = 该章节 Workflow 最近一个携带 `WORKING:<id>` 引用的 WRITING/REVISION Step
+     * → WorkingDraft（status=WORKING 未提交）。修复 M-1 真机「候选消失」呈现缺口：
+     * 候选一直持久化在 WorkingDraft（Checkpoint 快照），正文区此前不显示 → 「0 字」误导。
+     */
+    override fun workingCandidatePreview(chapterId: ChapterId): String? {
+        val wf = findWorkflowByChapter(chapterId) ?: return null
+        val ref = workflowRepository.listSteps(wf.workflowId)
+            .lastOrNull { step ->
+                step.chapterId == chapterId &&
+                    (step.phase == WorkflowStepPhase.WRITING || step.phase == WorkflowStepPhase.REVISION) &&
+                    step.resultReference?.startsWith(WritingSnapshot.WORKING_REF_PREFIX) == true
+            }
+            ?.resultReference
+            ?: return null
+        val workingDraftId = ref.removePrefix(WritingSnapshot.WORKING_REF_PREFIX)
+        return runCatching { workingDrafts.get(WorkingDraftId(workingDraftId)) }.getOrNull()
+            ?.takeIf { it.status == com.qianyan.model.workingdraft.WorkingDraftStatus.WORKING }
+            ?.content
     }
 
     /** HITL：批准当前待确认闸门（幂等，重复 approve 不产生副作用）。审批后**同一次调用内**显式推进到收尾。 */
@@ -417,4 +442,13 @@ interface ChapterWorkflowGateway {
     /** P1-02j A1：显式作废失效轮次并在同一 Workflow 上开启新一轮（非自动；只读路径绝不触发）。 */
     fun abandonRound(chapterId: ChapterId): ChapterWorkflowProgress
     fun continueToNextChapter(chapterId: ChapterId): ChapterWorkflowProgress
+
+    /**
+     * BASE-M-5 R3 · 章节当前**未提交 AI 候选**预览（WorkingDraft 正文，呈现用）。
+     *
+     * 来源 = 该章节 Workflow 最近一个携带 `WORKING:<id>` 引用的 WRITING/REVISION Step
+     * → WorkingDraft（status=WORKING 未提交）。无候选 / 已提交（非 WORKING）→ null。
+     * 默认实现 null：既有测试替身零改动；生产实现由 [ChapterWorkflowFacade] 覆盖。
+     */
+    fun workingCandidatePreview(chapterId: ChapterId): String? = null
 }

@@ -487,6 +487,8 @@ class WriterController(
                 // O-90：Gate 决议随进度投影进入 UI 状态（拒绝后显示「上一轮已拒绝」）。
                 pendingGateDecision = actionProgress?.pendingGateDecision ?: progress.pendingGateDecision,
                 revisionCount = progress.revisionCount,
+                // BASE-M-5 R3：未提交 WorkingDraft 候选预览（呈现缺口修补；无候选 → null）。
+                workingCandidatePreview = workflow.workingCandidatePreview(chapterId),
                 // FAILED 时 Orchestrator 会清空 activeChapterId → chapter 反查为 blank；以动作返回值为准。
                 failed = actionProgress?.phase == ChapterPhase.FAILED || progress.phase == ChapterPhase.FAILED,
                 failureMessage = actionProgress?.failureMessage ?: progress.failureMessage,
@@ -511,6 +513,7 @@ class WriterController(
         waitingForUser = loaded.context.waitingForUser || loaded.waitingForUser,
         pendingGateDecision = loaded.pendingGateDecision,
         pendingProposal = loaded.context.pendingProposal,
+        workingCandidatePreview = loaded.workingCandidatePreview,
         revisionCount = loaded.revisionCount,
         postCommitState = loaded.postCommitState,
         error = null,
@@ -524,6 +527,7 @@ class WriterController(
         val waitingForUser: Boolean,
         val pendingGateDecision: HumanDecision? = null,
         val revisionCount: Int,
+        val workingCandidatePreview: String? = null,
         val failed: Boolean = false,
         val failureMessage: String? = null,
         val postCommitState: WriterPostCommitState = WriterPostCommitState.NONE,

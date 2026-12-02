@@ -19,6 +19,15 @@ class JdkLlmHttpClient(
         .connectTimeout(Duration.ofMillis(TimeoutConfig().connectMillis))
         .build(),
     private val timeoutConfig: TimeoutConfig = TimeoutConfig(),
+    /**
+     * BASE-M-5 · 流式请求**总时长上限**（章节级长生成档位，默认 300s）。
+     *
+     * 既有 [TimeoutConfig.readMillis] 只约束 `send()`（响应头到达即返回）；SSE body 逐行读取
+     * 无总时长界 → 章节级长生成可无限占用（M-1 真机实锤：MiMo 生成一章 >4 分钟）。
+     * 超限即关流：阻塞中的读取抛 IOException（带「总时长超限」标注）→ 调用方映射为
+     * 可重试失败（ProviderException）→ RetryingGateway 有界重试。正常完成路径取消看门狗。
+     */
+    private val streamTotalMillis: Long = 300_000L,
 ) : LlmHttpClient {
 
     override fun postJson(url: String, headers: Map<String, String>, body: String): HttpResponse {
@@ -44,6 +53,8 @@ class JdkLlmHttpClient(
     /**
      * DSH-07R：SSE 流式 POST。JDK send() 在响应头到达后即返回；body 用 [BodyHandlers.ofInputStream]
      * 惰性按行读取（UTF-8），序列耗尽时关闭 reader。非 2xx 直接读完整错误体，行序列为空。
+     * BASE-M-5：总时长看门狗——超过 [streamTotalMillis] 即关流，阻塞中的读取抛带标注的
+     * IOException（调用方映射为可重试失败），杜绝章节级长生成无总时长界。
      */
     override fun postJsonStream(url: String, headers: Map<String, String>, body: String): StreamingHttpResponse {
         val builder = HttpRequest.newBuilder(URI.create(url))
@@ -57,15 +68,38 @@ class JdkLlmHttpClient(
             val text = response.body().bufferedReader(Charsets.UTF_8).use { it.readText() }
             return StreamingHttpResponse(response.statusCode(), text, emptySequence())
         }
-        val reader = response.body().bufferedReader(Charsets.UTF_8)
+        val bodyStream = response.body()
+        val reader = bodyStream.bufferedReader(Charsets.UTF_8)
+        val deadlineFired = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = java.util.Timer("sse-stream-deadline", true)
+        watchdog.schedule(
+            object : java.util.TimerTask() {
+                override fun run() {
+                    deadlineFired.set(true)
+                    runCatching { bodyStream.close() }
+                }
+            },
+            streamTotalMillis,
+        )
         val lines = sequence {
             try {
                 while (true) {
-                    val line = reader.readLine() ?: break
+                    val line = try {
+                        reader.readLine() ?: break
+                    } catch (e: java.io.IOException) {
+                        if (deadlineFired.get()) {
+                            throw java.io.IOException(
+                                "BASE-M-5 流式总时长超限（${streamTotalMillis}ms）：生成未在时限内完成，已关流收敛",
+                                e,
+                            )
+                        }
+                        throw e
+                    }
                     yield(line)
                 }
             } finally {
-                reader.close()
+                watchdog.cancel()
+                runCatching { reader.close() }
             }
         }
         return StreamingHttpResponse(response.statusCode(), null, lines)

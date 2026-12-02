@@ -444,4 +444,8 @@ private class FailingStartRepository(private val delegate: TaskRepository) : Tas
 
     override fun findCheckpointsByStage(stage: String, limit: Long): List<Checkpoint> =
         delegate.findCheckpointsByStage(stage, limit)
+
+    // M-6：接口新增查询方法的纯委托补齐（编译兼容，不改本文件任何既有断言）
+    override fun findNonTerminalTasks(createdBefore: kotlinx.datetime.Instant): List<Task> =
+        delegate.findNonTerminalTasks(createdBefore)
 }
