@@ -276,6 +276,20 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
         graph.writeShowExecutionTrace(value)
     }
 
+    /** M-12：长对话压缩开关（默认关；持久化到本机，重启后恢复）。 */
+    var conversationCompaction by mutableStateOf(graph.readConversationCompaction())
+        private set
+
+    /**
+     * M-12：压缩开关唯一写入口：更新即时状态 + 容器即时生效 + 尝试落盘；落盘失败不影响即时显示
+     * （与 [updateShowExecutionTrace] 同一口径——显示值 / 容器生效值 / 落盘值经此单点恒一致）。
+     */
+    fun updateConversationCompaction(value: Boolean) {
+        conversationCompaction = value
+        container.conversationCompactor.enabled = value
+        graph.writeConversationCompaction(value)
+    }
+
     /** DSH-08B：最近一轮 run 的执行过程行（来自既有 Activity 表；重启后重载仍可回看）。 */
     var lastTraceSessionId by mutableStateOf<String?>(null)
     var lastExecutionTrace by mutableStateOf<List<ExecutionTraceRow>>(emptyList())

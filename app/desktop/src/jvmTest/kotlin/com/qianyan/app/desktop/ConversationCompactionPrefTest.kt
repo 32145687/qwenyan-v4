@@ -28,18 +28,33 @@ class ConversationCompactionPrefTest {
         assertEquals(false, prefs.readConversationCompaction(), "读回一致")
     }
 
-    /** 接线守卫：设置「对话」分组必须有压缩开关（照 show_execution_trace 先例，最小接线）。 */
+    /**
+     * 接线守卫（M-12 随迁，意图保真）：设置「对话」分组必须有压缩开关；
+     * 写容器与落盘两语句随「唯一写入口」迁至 Common.kt 的 updateConversationCompaction 函数体
+     * （意图①即时生效 / 意图②唯一写入口不变，且更强：SettingsWindow 的 onChange 只经该入口）。
+     */
     @Test
     fun `settings conversation group wires the compaction switch`() {
         val settings = java.io.File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/settings/SettingsWindow.kt").readText()
         assertTrue("\"长对话压缩\"" in settings, "对话分组必须出现压缩开关行")
+        // 意图①（随迁）：写入容器压缩器（即时生效）——语句出现在 Common.kt 的唯一写入口函数体内
+        val common = java.io.File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/Common.kt").readText()
         assertTrue(
-            "state.container.conversationCompactor.enabled = value" in settings,
-            "开关必须写入容器压缩器（即时生效）",
+            "fun updateConversationCompaction(value: Boolean)" in common,
+            "唯一写入口函数必须声明在 DesktopAppState（Common.kt）",
         )
         assertTrue(
-            "state.graph.writeConversationCompaction(value)" in settings,
-            "开关必须经唯一写入口落盘",
+            "container.conversationCompactor.enabled = value" in common,
+            "开关必须写入容器压缩器（即时生效）——随迁至 updateConversationCompaction 函数体",
+        )
+        // 意图②（随迁且更强）：落盘语句在同一函数体内，且 SettingsWindow 的 onChange 只经唯一写入口
+        assertTrue(
+            "graph.writeConversationCompaction(value)" in common,
+            "开关必须经唯一写入口落盘——随迁至 updateConversationCompaction 函数体",
+        )
+        assertTrue(
+            "state.updateConversationCompaction(it)" in settings,
+            "SettingsWindow 开关 onChange 只经 state.updateConversationCompaction 这一个入口",
         )
         val prefs = java.io.File("src/jvmMain/kotlin/com/qianyan/app/desktop/di/DesktopUiPreferences.kt").readText()
         assertTrue("\"conversation_compaction\"" in prefs, "偏好键 = conversation_compaction")

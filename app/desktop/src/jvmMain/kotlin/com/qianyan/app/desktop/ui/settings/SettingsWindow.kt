@@ -332,12 +332,11 @@ private fun ConversationSettings(state: DesktopAppState) {
         }
     }
     // BASE-CMP-1：长会话压缩开关（默认关；即时切换 + 落盘；摘要失败自动回退既有截断）。
+    // M-12：checked 绑 state 可观察状态（重组修复视觉与落盘不同步）；onChange 只经唯一写入口。
     SettingsSection("长对话压缩", "超阈值时把早期对话经 LLM 摘要为有界摘要块，保留近期原文；摘要失败自动回退既有截断。") {
         SettingsRow("启用长对话压缩", "默认关闭；开关即时生效，摘要只在内存缓存，重启后按需重算") {
-            val compactor = state.container.conversationCompactor
-            SettingsSwitch(compactor.enabled) { value ->
-                state.container.conversationCompactor.enabled = value
-                state.graph.writeConversationCompaction(value)
+            SettingsSwitch(state.conversationCompaction) {
+                state.updateConversationCompaction(it)
             }
         }
     }
