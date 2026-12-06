@@ -74,19 +74,20 @@
 | ✅ | **BASE-1** | **调度器扩展**（DONE 2026-11-19）：子任务树（parentId + 父取消级联）/ 并发上限 / 每任务预算（队列·优先级·领取·重试·取消·暂停·崩溃恢复·幂等已由 I13 TaskQueue 实现） | 无 | M |
 | ✅ | **BASE-2** | **启动扫描与恢复**（DONE 2026-11-20）：recoverExpiredLeases 接入启动生命周期 + 未完成任务策略（任务状态落既有 Task、会话恢复已实现；策略=续跑） | BASE-1 | S |
 | ✅ | **BASE-3** | **事件收敛**（DONE 2026-11-20）：EventBus 统一事件出口，一次工具调用恰好一条 ToolCallLog（治重复留痕） | BASE-1 | S |
-| ★ | **MCP-SRV-POC** | **协议与只读打通**：stdio + 手写 JSON-RPC；四件工具可列，query_worldview 真实读取；只读直调，零 DB 写 | BASE-3 | S |
-| ★ | **MCP-SRV** | **千言 MCP Server**：四件只读工具经 stdio/JSON-RPC 暴露；只读直调、零 DB 写，作品参数仅 novelId | MCP-SRV-POC | M |
-| ★ | **BASE-4** | **缝隙收敛（D-E 收尾，2026-11-21 立项插队）**：坍缩 DshRuntime 契约间接层（NovelAgent 直接驱动工具循环）+ 去 DSH 命名（usecase/dsh → usecase/agentruntime）；工具循环/白名单/读路径/事件出口零功能删除 | MCP-SRV | M |
-| ★ | **MCP-CLI** | **MCP Client**：agent-loop 可调用第三方 MCP 工具（生态入口；含工具白名单复用 D-B 机制） | BASE-4 | M |
-| ★ | **CMP-1** | 上下文压缩（长会话摘要瘦身，参考 compaction 思路简化版） | 无 | M |
-| ☐ | DSH-11 | 归档（自研路线下权限无需翻译层） | — | — |
-| ☐ | Koog-EVAL | 可选：Koog 框架评估 spike（能否替换自研底座的循环/重试/记忆） | 无 | S |
-| ☐ | **M-1** | **里程碑回归**（原 DSH-12，2026-11-21 改名去 DSH 命名防误导：真机全流程 + D-A 完整 Mimosa 审计 + 历史真机欠账补齐 + 两任务并发演示） | 全部 | L |
+| ✅ | **MCP-SRV-POC**（DONE 2026-11-20，含 POC-FIX，`17dfa63`） | **协议与只读打通**：stdio + 手写 JSON-RPC；四件工具可列，query_worldview 真实读取；只读直调，零 DB 写 | BASE-3 | S |
+| ✅ | **MCP-SRV**（DONE 2026-11-20，`17dfa63`） | **千言 MCP Server**：四件只读工具经 stdio/JSON-RPC 暴露；只读直调、零 DB 写，作品参数仅 novelId | MCP-SRV-POC | M |
+| ✅ | **BASE-4**（DONE 2026-11-21，`eeb5a07`） | **缝隙收敛（D-E 收尾，2026-11-21 立项插队）**：坍缩 DshRuntime 契约间接层（NovelAgent 直接驱动工具循环）+ 去 DSH 命名（usecase/dsh → usecase/agentruntime）；工具循环/白名单/读路径/事件出口零功能删除 | MCP-SRV | M |
+| ✅ | **MCP-CLI**（DONE 2026-11-21，`34786ba`） | **MCP Client**：agent-loop 可调用第三方 MCP 工具（生态入口；含工具白名单复用 D-B 机制） | BASE-4 | M |
+| ✅ | **CMP-1**（DONE 2026-11-21，`6be41f2`） | 上下文压缩（长会话摘要瘦身，参考 compaction 思路简化版） | 无 | M |
+| ⊘ | DSH-11 | 归档（自研路线下权限无需翻译层；相关死类型已随 BASE-4 删除） | — | — |
+| ⊘ | Koog-EVAL | 可选：Koog 框架评估 spike（2026-11-21 用户裁决跳过：自研路线已定案，不立项） | 无 | S |
+| ⚠ | **M-1** | **里程碑回归**（原 DSH-12，2026-11-21 改名去 DSH 命名防误导：真机全流程 + D-A 完整 Mimosa 审计 + 历史真机欠账补齐 + 两任务并发演示）。**PARTIAL（2026-12-02 对账）**：S0/S1/S3/S4/S5/S7/S8 ✅，S2/S6 PARTIAL；技能维度以 computer-use 等价通道执行；暴露缺陷转缺陷线 | 全部 | L |
+| ✅ / ▶ | **M-5 / M-6 修复 + 缺陷线 M-8~M-15** | M-5（候选呈现 / 修订链有界 / 恢复入口，DONE 11-23）与 M-6（内联任务启动清扫，DONE 11-30）已随 MP-0 批 A `66f3d99` 入库。缺陷线现状（2026-12-06 入库后）以任务树 §3「M-8~M-15」行为准：M-11 DONE（已入库 `b078495`）；M-12 DONE（代码层，已入库 `d6b200d`，真机复验待真机批）；M-9 呈现与分类两项 DONE（代码层，已入库 `f1d2f2b`；停止对健康长任务的真机验证待真机批）；M-14 修复进行中（首发于 12-06 在步骤 1 HARD STOP、对账通过——尾逗号假设证伪，12-04 = 字符串值缺英文右引号交重试，尾随内容假设由库原文坐实；续做单 M-14-FIX2 已出）；M-10 / M-8 经用户「最优解」授权由规划层代裁（M-10 = 已完成章隐藏「继续写」、主位改「续篇」；M-8 = 改界面承诺），连同 M-15 与 M-9 两项残留并入桌面合并单 M-8-10-FIX（排队）；M-13 取证 PARTIAL。入库后五口径全量重跑 Gate 1894/0/0/4。三批提交未推送。 | M-1 | M~L |
 
 执行顺序建议：**10D（已完成）→ BASE-1 → BASE-2 → BASE-3 → MCP-SRV-POC → MCP-SRV → BASE-4 → MCP-CLI → CMP-1 → Koog-EVAL（可选）→ M-1**。
 说明：MCP 依赖 BASE-3 的统一事件出口，避免两套工具执行路径并行留痕；CMP-1 与 MCP 无依赖，可在 MCP 之后插队；BASE-4（缝隙收敛）为 D-E 收尾插队单元——MCP-CLI 的集成点恰为待收敛文件，先收敛避免二次扰动；M-1（原 DSH-12）为收尾里程碑，编号已去 DSH 化。
 
-状态（2026-11-21）：BASE-1 / BASE-2 / BASE-3 / MCP-SRV-POC（含 POC-FIX）/ MCP-SRV 对账通过（未提交）；**BASE-4 立项（插队，见上）**；下一单元 = BASE-4 缝隙收敛；MCP-CLI 暂缓；**DSH-12 已改名 M-1（2026-11-21 裁决，历史报告中「并入 DSH-12」一律映射 M-1）**。
+状态（2026-12-06）：底座九单元（BASE-1~4 / MCP-SRV-POC / MCP-SRV / MCP-CLI / CMP-1）全部对账通过并已入库、已推送（MP-0 批 A `66f3d99` / B `102815c`，HEAD `35d6e7c` = 远端）；**M-1 里程碑回归 PARTIAL**（缺陷转缺陷线 M-8~M-15）；Koog-EVAL 跳过；DSH-11 归档；**DSH-12 已改名 M-1（2026-11-21 裁决，历史报告中「并入 DSH-12」一律映射 M-1）**。缺陷线进展以任务树 §3 / §5 为准；路线图状态上次同步于 2026-11-21，本次为 12-05 全量校准。
 
 ---
 
