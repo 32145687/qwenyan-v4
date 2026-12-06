@@ -366,10 +366,18 @@ class ApplicationContainer(
     /**
      * BASE-MCP-CLI · 白名单内 MCP 远端工具（懒加载：首次访问才启动子进程并握手；
      * 空配置 = 不创建任何进程）。server 级失败 = 空贡献 + 可读原因（见 [McpToolSet.failures]）。
+     *
+     * M-11：改为容器级**单实例** [mcpToolSet]，使 [mcpTools] 与 [mcpFailures] 同源；
+     * 失败不再被单次 `.tools` 调用丢弃，可由启动块读出并落盘/提示（空配置不实例化子进程）。
      */
-    val mcpTools: List<com.qianyan.agent.tool.Tool> by lazy {
-        if (mcpServers.isEmpty) emptyList() else McpToolSet(mcpServers).tools
-    }
+    private val mcpToolSet: McpToolSet by lazy { McpToolSet(mcpServers) }
+
+    val mcpTools: List<com.qianyan.agent.tool.Tool> get() =
+        if (mcpServers.isEmpty) emptyList() else mcpToolSet.tools
+
+    /** M-11：server 级启动失败原因（名称→可读原因）；空配置 = 空 map；与 [mcpTools] 同一 McpToolSet 实例。 */
+    val mcpFailures: Map<String, String> get() =
+        if (mcpServers.isEmpty) emptyMap() else mcpToolSet.failures
 
     /**
      * I6 · Context Engine（任务级 Context 构建；Novel IDE 第 6 阶段）。

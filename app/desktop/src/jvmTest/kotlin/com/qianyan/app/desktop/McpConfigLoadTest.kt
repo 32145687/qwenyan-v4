@@ -81,4 +81,48 @@ class McpConfigLoadTest {
             "既有单一装配口字面量保持不变（UsageWiringGuardTest 既有断言零回退）",
         )
     }
+
+    /** M-11 A1：Windows 反斜杠绝对路径必须逐字保真（旧 Properties.load 会吃成 D:qwenyan-v4...）。 */
+    @Test
+    fun `windows absolute path with backslashes is preserved verbatim`() {
+        val d = dir()
+        val file = d.resolve("mcp-servers.properties")
+        val original = "D:\\qwenyan-v4\\qianyan-v4\\mcp-server\\build\\install\\mcp-server\\bin\\mcp-server.bat"
+        Files.writeString(file, "server.1.command=$original\n")
+        val config = McpServersConfigLoader.load(d)
+        assertEquals(1, config.servers.size)
+        assertEquals(original, config.servers.single().command, "反斜杠路径逐字保真（不转义）")
+    }
+
+    /** A2：值含 '=' 时只按首个 '=' 分割。 */
+    @Test
+    fun `value containing equals is split on first equals only`() {
+        val d = dir()
+        val file = d.resolve("mcp-servers.properties")
+        Files.writeString(file, "server.1.command=uvx\nserver.1.args=--x=1,--y=2\n")
+        assertEquals(listOf("--x=1", "--y=2"), McpServersConfigLoader.load(d).servers.single().args)
+    }
+
+    /** A2：CRLF + 注释 + 空行，行为不回归。 */
+    @Test
+    fun `crlf comment and blank lines parse without regression`() {
+        val d = dir()
+        val file = d.resolve("mcp-servers.properties")
+        Files.writeString(
+            file,
+            "# 注释\r\n\r\nserver.1.command=C:/tools/a.exe\r\nserver.1.allowed=query_docs\r\n",
+        )
+        val s = McpServersConfigLoader.load(d).servers.single()
+        assertEquals("C:/tools/a.exe", s.command)
+        assertEquals(listOf("query_docs"), s.allowed)
+    }
+
+    /** A2：正斜杠/类 Unix 路径不变。 */
+    @Test
+    fun `forward slash command unchanged`() {
+        val d = dir()
+        val file = d.resolve("mcp-servers.properties")
+        Files.writeString(file, "server.1.command=/usr/local/bin/srv\n")
+        assertEquals("/usr/local/bin/srv", McpServersConfigLoader.load(d).servers.single().command)
+    }
 }

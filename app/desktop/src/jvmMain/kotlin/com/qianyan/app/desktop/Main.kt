@@ -366,6 +366,23 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
         }
     }
 
+    // M-11：MCP server 级启动失败可见（落盘日志 + 一次性 toast）。空配置 / 零失败 = 无日志、无 toast。
+    // 子进程启动与握手在 IO 上执行（首次读 mcpFailures 才建单实例 McpToolSet）；runCatching 不阻断启动。
+    LaunchedEffect(Unit) {
+        val failures: Map<String, String> = withContext(Dispatchers.IO) {
+            runCatching<Map<String, String>> {
+                if (state.container.mcpServers.isEmpty) emptyMap() else state.container.mcpFailures
+            }.getOrDefault(emptyMap())
+        }
+        if (failures.isNotEmpty()) {
+            val appDir = com.qianyan.app.desktop.di.DesktopGraph.appDataDir()
+            withContext(Dispatchers.IO) {
+                runCatching { com.qianyan.app.desktop.mcp.McpStartupReport.writeLog(appDir, failures) }
+            }
+            state.toast("有 ${failures.size} 个 MCP server 未启动，详见 logs/mcp-startup.log")
+        }
+    }
+
     // Workspace：当前对象变化 / 数据变化时重读 Inspector（只读投影）
     LaunchedEffect(state.novel?.projectId, state.refreshKey, state.workspace.selection) {
         state.workspace.load()
