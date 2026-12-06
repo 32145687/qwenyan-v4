@@ -432,7 +432,8 @@ class NovelAgent internal constructor(
                 summary = if (authorCancelled) {
                     "${cancellation!!.message}（runId=${cancellation.runId}）"
                 } else {
-                    "运行中止（${e.code}）：${e.detail}"
+                    // M-9-FIX：非作者中止结局 = FAILED（outcomeOf），「中止」与作者中止混淆——改为失败措辞。
+                    "运行失败（${e.code}）：${e.detail}"
                 },
                 failure = NovelAgentFailure(e.code, e.detail),
             )

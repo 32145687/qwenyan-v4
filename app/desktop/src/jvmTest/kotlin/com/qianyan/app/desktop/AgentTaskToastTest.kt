@@ -9,6 +9,7 @@ import com.qianyan.model.novelagent.NovelAgentResult
 import com.qianyan.model.novelagent.NovelIntentAnalysis
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -75,5 +76,24 @@ class AgentTaskToastTest {
     @Test
     fun `cancelled outcome is named as cancelled`() {
         assertEquals("任务已取消", agentTaskToast(result(NovelAgentOutcome.CANCELLED, "运行被取消")))
+    }
+
+    /** M-9-FIX：失败 toast 不得直出内部异常细节（detail 经翻译）。 */
+    @Test
+    fun `failed toast never leaks internal exception details`() {
+        val msg = agentTaskToast(
+            result(
+                NovelAgentOutcome.FAILED,
+                "运行中止（EXECUTION_FAILED）",
+                NovelAgentFailure(
+                    "EXECUTION_FAILED",
+                    "InvalidPlanningOutput(detail=Planner 输出无法解析: illegal json … JSON input: {\"a\":1})",
+                ),
+            ),
+        )
+        assertTrue(msg.contains("任务失败"), msg)
+        listOf("InvalidPlanningOutput", "detail=", "JSON").forEach {
+            assertFalse(it.lowercase() in msg.lowercase(), "toast 不得泄露内部细节：$it in $msg")
+        }
     }
 }

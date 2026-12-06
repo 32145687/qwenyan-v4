@@ -962,8 +962,17 @@ internal fun agentTaskToast(result: com.qianyan.model.novelagent.NovelAgentResul
         "变更已就绪，已进入正式审批——请在「正文」页查看该章节的待确认提案（批准或拒绝）"
     com.qianyan.model.novelagent.NovelAgentOutcome.CANDIDATE_UNBRIDGED ->
         "候选未进入正式审批：${result.failure?.detail ?: "未知原因"}（候选已保留，可稍后重试）"
-    com.qianyan.model.novelagent.NovelAgentOutcome.FAILED ->
-        "任务失败：${result.failure?.detail ?: result.summary}"
+    com.qianyan.model.novelagent.NovelAgentOutcome.FAILED -> {
+        // M-9-FIX：detail 经 userFacingErrorText 翻译（原始异常不直出），去掉可能带的「执行失败：」前缀；
+        // detail 为空或翻译不出 → 通用句。
+        val detail = result.failure?.detail
+        if (detail.isNullOrBlank()) {
+            "任务失败，请重试。"
+        } else {
+            val translated = userFacingErrorText(detail)?.removePrefix("执行失败：")?.trim()
+            "任务失败：" + (translated?.takeIf { it.isNotBlank() } ?: "请重试。")
+        }
+    }
     com.qianyan.model.novelagent.NovelAgentOutcome.CANCELLED -> "任务已取消"
 }
 
