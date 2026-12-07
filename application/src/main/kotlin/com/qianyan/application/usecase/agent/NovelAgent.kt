@@ -39,6 +39,7 @@ import com.qianyan.application.usecase.writing.planning.ContinuationResolver
 import com.qianyan.application.usecase.writing.planning.PlanningContextAssembly
 import com.qianyan.application.usecase.writing.planning.ResolvedContinuation
 import com.qianyan.application.usecase.writing.planning.VocabularyLite
+import com.qianyan.application.usecase.writing.planning.withPlannerCorrectionRetry
 import com.qianyan.application.usecase.writing.revision.RevisionAgent
 import com.qianyan.model.ActivityId
 import com.qianyan.model.AgentId
@@ -1214,13 +1215,17 @@ class NovelAgent internal constructor(
             continuation?.resolved,
         )
         // 既有 Planner → 既有 Writer（复用其 Prompt / Parser 语义）；plan.chapterId 绑定到焦点章节（纯数据，不落库、不建章）
-        val plan = planner.plan(
-            context,
-            emptyList(),
-            activityId,
-            skill.allowedTools,
-            referenceContext = state.referenceContext,
-        ).copy(
+        // M-14-FIX2：与工作流链共用有界纠正重试（仅 InvalidPlanningOutput；总尝试 ≤3）。
+        val plan = withPlannerCorrectionRetry { correction ->
+            planner.plan(
+                context,
+                emptyList(),
+                activityId,
+                skill.allowedTools,
+                correction = correction,
+                referenceContext = state.referenceContext,
+            )
+        }.copy(
             chapterId = chapter.chapterId,
             novelId = chapter.novelId,
             variantId = chapter.variantId,
@@ -1344,13 +1349,17 @@ class NovelAgent internal constructor(
     ): SkillOutcome {
         val chapter = requireFocusChapter(request)
         val context = planningContexts.assemble(writingRequest(request, project, chapter, intent), contextPack)
-        val plan = planner.plan(
-            context,
-            emptyList(),
-            activityId,
-            skill.allowedTools,
-            referenceContext = state.referenceContext,
-        )
+        // M-14-FIX2：PLAN 技能入口同样经有界纠正重试（与 WRITING / 工作流链共用同一上限与文案）。
+        val plan = withPlannerCorrectionRetry { correction ->
+            planner.plan(
+                context,
+                emptyList(),
+                activityId,
+                skill.allowedTools,
+                correction = correction,
+                referenceContext = state.referenceContext,
+            )
+        }
         return SkillOutcome.Plan(chapterId = chapter.chapterId, chapterPlanId = plan.chapterPlanId)
     }
 

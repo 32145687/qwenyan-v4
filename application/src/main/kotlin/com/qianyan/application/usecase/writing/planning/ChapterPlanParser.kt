@@ -67,8 +67,72 @@ object ChapterPlanParser {
         return try {
             json.decodeFromString<PlanDto>(raw)
         } catch (e: Exception) {
-            throw PlanningException.InvalidOutput("illegal json or wrong field type: ${e.message}")
+            // M-14-FIX2：整段解码失败后，只多试一次「截取首个完整对象」这一种结构容错。
+            // 截不出（不以 { 开头 / 对象不完整）或截出的对象仍解码失败 → 走原错误路径，不吞错。
+            val candidate = firstCompleteObject(raw)
+            if (candidate != null && candidate.length < raw.length) {
+                try {
+                    return json.decodeFromString<PlanDto>(candidate)
+                } catch (inner: Exception) {
+                    throw PlanningException.InvalidOutput(decodeFailureDetail(inner.message, raw))
+                }
+            }
+            throw PlanningException.InvalidOutput(decodeFailureDetail(e.message, raw))
         }
+    }
+
+    /**
+     * M-14-FIX2 步骤 5：decode 失败的诊断上下文（有界）。
+     *
+     * 既有信息前半段逐字保留；末尾追加「（原文长度 N 字符）」，能取到 offset 时再追加窗口原文。
+     * offset 只从异常信息里的「at offset N:」解析，不依赖 kotlinx 内部包。detail 上限 600 字符。
+     */
+    private fun decodeFailureDetail(message: String?, text: String): String {
+        val full = buildString {
+            append("illegal json or wrong field type: ")
+            append(message)
+            append("（原文长度 ${text.length} 字符）")
+            val offset = OFFSET_IN_MESSAGE.find(message ?: "")?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (offset != null) {
+                val position = offset.coerceIn(0, text.length)
+                val before = text.substring(maxOf(0, position - 60), position)
+                val after = text.substring(position, minOf(text.length, position + 60))
+                append("offset 附近原文：$before◆$after")
+            }
+        }
+        return if (full.length <= DETAIL_MAX_CHARS) full else full.take(DETAIL_MAX_CHARS) + "…（已截断）"
+    }
+
+    /**
+     * M-14-FIX2：按字符串感知的方式（处理 `\"` 与 `\\`）配对括号，返回**首个完整对象**的文本。
+     *
+     * 只在整段解码失败后调用；必须以 `{` 开头（不剥离引导语）。截不出完整对象 → null。
+     */
+    private fun firstCompleteObject(text: String): String? {
+        if (!text.startsWith("{")) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (index in text.indices) {
+            val c = text[index]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{', '[' -> depth += 1
+                    '}', ']' -> {
+                        depth -= 1
+                        if (depth == 0 && c == '}') return text.substring(0, index + 1)
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun toPlan(dto: PlanDto, s: ChapterPlanStructure): ChapterPlan {
@@ -97,6 +161,12 @@ object ChapterPlanParser {
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** decode 失败 detail 的上限（含追加的诊断上下文）。 */
+    private const val DETAIL_MAX_CHARS: Int = 600
+
+    /** 只从异常信息解析 offset（不依赖 kotlinx.serialization.json.internal）。 */
+    private val OFFSET_IN_MESSAGE = Regex("at offset (\\d+):")
 
     /** Planner JSON 的创作性字段 DTO。chapterGoal 必填（缺失 → 解码即失败）；其余可选。 */
     @Serializable

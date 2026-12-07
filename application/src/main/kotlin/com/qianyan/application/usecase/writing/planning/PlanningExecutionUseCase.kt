@@ -160,35 +160,20 @@ class PlanningExecutionUseCase(
     }
 
     /**
-     * O-73 P1/P3：Planner 输出无法解析时**有界重试最多 2 次**（总尝试 ≤3；仅 Planner；不改 maxSteps）。
+     * O-73 P1/P3（M-14-FIX2 抽出共用）：Planner 输出无法解析时**有界重试**
+     * [PLANNER_MAX_CORRECTION_RETRIES] 次（总尝试 ≤3；仅 Planner；不改 maxSteps）。
      *
-     * 只对 [ApplicationError.InvalidPlanningOutput] 重试，且每次重试输入末尾追加「【修正】」指令
-     * （携带上一次的 detail）；其它错误（网络 / 鉴权 / Agent 循环）不重试。
-     * 3 次尝试仍失败 → **原类型错误继续上抛**，绝无第 4 次调用。
+     * 循环 / 只对 [ApplicationError.InvalidPlanningOutput] 重试 / 耗尽后上抛原类型错误，全部委托
+     * [withPlannerCorrectionRetry]——与自然语言链（NovelAgent）共用同一套上限与修正文案。
      */
     private fun planWithCorrectionRetry(
         context: PlanningContext,
         policies: List<com.qianyan.model.decision.DecisionPolicy>,
         conversation: String? = null,
-    ): ChapterPlan {
-        var lastError: ApplicationException? = null
-        for (attempt in 0..MAX_CORRECTION_RETRIES) {
-            val correction: String? = lastError?.let { error ->
-                val detail = (error.error as? ApplicationError.InvalidPlanningOutput)?.detail ?: throw error
-                "上一次输出无法解析为规划 JSON：$detail。" +
-                    "请只输出合法 JSON 对象（顶层 chapterGoal），字符串内引号必须转义；" +
-                    "不要把 JSON 包进 {\"answer\":…} 协议字段，直接输出 JSON 本体；" +
-                    "键值对之间用逗号分隔，不要用分号。"
-            }
-            try {
-                return planner.plan(context, policies, correction = correction, conversation = conversation)
-            } catch (e: ApplicationException) {
-                if (e.error !is ApplicationError.InvalidPlanningOutput) throw e
-                lastError = e
-            }
+    ): ChapterPlan =
+        withPlannerCorrectionRetry { correction ->
+            planner.plan(context, policies, correction = correction, conversation = conversation)
         }
-        throw checkNotNull(lastError)
-    }
 
     /**
      * P0-4/P12.0.1/P12.1.7：把 [ChapterPlan] 绑定到真实 Chapter。
@@ -252,8 +237,5 @@ class PlanningExecutionUseCase(
     private companion object {
         /** Chapter 标题由章节目标截取（不引入第二套命名）。 */
         const val CHAPTER_TITLE_LIMIT: Int = 40
-
-        /** O-73：Planner 纠正重试上限（不含首次尝试；总尝试 = 1 + 该值 = 3）。 */
-        const val MAX_CORRECTION_RETRIES: Int = 2
     }
 }
