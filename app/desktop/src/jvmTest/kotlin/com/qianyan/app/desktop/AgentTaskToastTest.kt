@@ -78,6 +78,22 @@ class AgentTaskToastTest {
         assertEquals("任务已取消", agentTaskToast(result(NovelAgentOutcome.CANCELLED, "运行被取消")))
     }
 
+    /** M-19：detail 只带「需要 activeChapterId」、不带错误码时，toast 也必须用主行同一句。 */
+    @Test
+    fun `missing focus chapter detail never leaks internal field`() {
+        val msg = agentTaskToast(
+            result(
+                NovelAgentOutcome.FAILED,
+                "运行失败（MISSING_FOCUS_CHAPTER）",
+                NovelAgentFailure("MISSING_FOCUS_CHAPTER", "该任务类型需要 activeChapterId（I11 不自行创建章节）"),
+            ),
+        )
+
+        assertEquals("任务失败：这个任务需要先选中一个章节。请在左侧选择章节后再试。", msg)
+        assertFalse("activeChapterId" in msg, "toast 不得泄露内部字段：$msg")
+        assertFalse("I11" in msg, "toast 不得泄露内部规则编号：$msg")
+    }
+
     /** M-9 残留 b：通用句「执行失败，请重试。」不得与「任务失败」叠成两个失败。 */
     @Test
     fun `generic failure translation is not doubled in toast`() {

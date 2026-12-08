@@ -89,6 +89,19 @@ class ErrorTextTest {
     }
 
     @Test
+    fun `chapter hint leak is translated in both entry points`() {
+        val detail = "该任务类型需要 activeChapterId（I11 不自行创建章节）"
+
+        assertEquals(
+            "这个任务需要先选中一个章节。请在左侧选择章节后再试。",
+            userFacingErrorText(detail),
+        )
+        val message = userFacingMessageText("执行失败：$detail")
+        assertEquals("这个任务需要先选中一个章节。请在左侧选择章节后再试。", message)
+        assertFalse("activeChapterId" in message, "消息入口不得泄露内部字段：$message")
+    }
+
+    @Test
     fun `cancelled session failure never leaks session id`() {
         val messageText = userFacingMessageText("运行失败（SESSION_CANCELLED）：AgentSession 已取消: abc123")
         val errorText = userFacingErrorText("执行失败：AgentSession 已取消: abc123")

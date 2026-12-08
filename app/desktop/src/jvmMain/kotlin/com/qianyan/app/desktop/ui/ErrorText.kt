@@ -48,7 +48,7 @@ internal fun userFacingErrorText(raw: String?): String? {
         "invalidcritiqueoutput" in lower -> "模型返回的评审格式不正确，请重试。"
         "invalidrevisionoutput" in lower -> "模型返回的修订格式不正确，请重试。"
 
-        "missing_focus_chapter" in lower || "missingfocuschapter" in lower ->
+        "missing_focus_chapter" in lower || "missingfocuschapter" in lower || "activechapterid" in lower ->
             "这个任务需要先选中一个章节。请在左侧选择章节后再试。"
 
         "ratelimit" in lower || "rate limit" in lower || "429" in lower ->
@@ -94,7 +94,7 @@ internal fun userFacingErrorText(raw: String?): String? {
 internal fun userFacingMessageText(raw: String): String {
     val cleaned = raw.replace(Regex("""\s*[（(]runId=[^)）]*[)）]"""), "")
     return when {
-        "MISSING_FOCUS_CHAPTER" in cleaned ->
+        "MISSING_FOCUS_CHAPTER" in cleaned || "activeChapterId" in cleaned ->
             "这个任务需要先选中一个章节。请在左侧选择章节后再试。"
         "已由作者中止" in cleaned -> "已由作者中止本次任务。"
         else -> translateFailedSummary(cleaned) ?: cleaned
