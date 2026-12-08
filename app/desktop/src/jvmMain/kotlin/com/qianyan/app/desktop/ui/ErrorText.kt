@@ -70,6 +70,9 @@ internal fun userFacingErrorText(raw: String?): String? {
         "已由作者中止" in text -> "已由作者中止本次任务。"
         "unexpected" in lower -> "执行过程中出现异常，请重试。"
 
+        // M-9 残留 a：会话已取消（非作者主动中止）——不暴露 AgentSession 内部 ID。
+        "agentsession 已取消" in lower -> "任务所属的会话已取消，请重新发起任务。"
+
         else ->
             // M-9-FIX：既有规则不命中时兜底失败摘要（一层剥离），再退回 looksHuman 判定。
             translateFailedSummary(text) ?: run {

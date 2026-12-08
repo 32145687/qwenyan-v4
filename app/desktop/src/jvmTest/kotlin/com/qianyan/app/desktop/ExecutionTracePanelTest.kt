@@ -109,7 +109,7 @@ class ExecutionTracePanelTest {
         val page = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/pages/AgentPage.kt").readText()
         val common = File("src/jvmMain/kotlin/com/qianyan/app/desktop/ui/Common.kt").readText()
 
-        assertTrue("\"conversation\", \"对话\"" in settings, "设置必须有「对话」组")
+        assertTrue("\"conversation\", \"对话设置\"" in settings, "设置必须有「对话」组且条目名为「对话设置」")
         assertTrue("ConversationSettings(state)" in settings, "分区必须渲染对话设置")
         assertTrue("updateShowExecutionTrace" in settings, "开关必须经唯一写入口落盘")
         assertTrue("ExecutionTracePanel(state)" in page, "创作页必须挂执行过程面板")

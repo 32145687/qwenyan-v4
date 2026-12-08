@@ -545,9 +545,10 @@ class DesktopAppState(val graph: com.qianyan.app.desktop.di.DesktopGraph) {
      * 未打开作品时明确拒绝（不猜项目）；同一时刻只允许一个后台任务（与导入共用 busy 闸）。
      *
      * P0-3B（§17.2 UI 契约 1/2）：
-     *  - 写作 / 改写 / 分析类任务需要焦点章节；**A-38（O-113）**：章节不再前置为一切任务的前提——
-     *    大纲 / 人物 / 世界观类任务可无章节下达（`activeChapterId=null` 原样透传，
-     *    需要章节的任务由 NovelAgent 以 `MISSING_FOCUS_CHAPTER` 显式拒绝，UI 不复制任务类型判定）；
+     *  - M-8（A-38 修正）：NovelAgent 五个可执行技能（写作 / 改写 / 规划 / 分析 / 人物一致性）
+     *    全部要求焦点章节——界面不再承诺「大纲 / 人物 / 世界观类任务可无章节下达」，改由 AgentPage
+     *    如实提示「先创建或选择章节」。`activeChapterId=null` 仍原样透传，缺章任务由 NovelAgent 以
+     *    `MISSING_FOCUS_CHAPTER` 显式拒绝，UI 不复制任务类型判定；
      *  - 保留候选标识与会话身份（`sessionId / workingDraftId / artifactId / approvalState`），
      *    供 AgentPage 与写作页基于**正式 Workflow 投影**展示状态。
      */
@@ -956,6 +957,8 @@ internal fun txtImportSuccessMessage(
  * 完成摘要原样透出；WAITING_HUMAN = 已进入**正式审批**（以写作页 / 章节进度为准）；
  * CANDIDATE_UNBRIDGED = 候选保留但**未进入**正式审批（显式原因）；失败带类型化 detail；取消如实呈现。
  */
+private const val GENERIC_FAILURE_SENTENCE = "执行失败，请重试。"
+
 internal fun agentTaskToast(result: com.qianyan.model.novelagent.NovelAgentResult): String = when (result.outcome) {
     com.qianyan.model.novelagent.NovelAgentOutcome.COMPLETED -> result.summary
     com.qianyan.model.novelagent.NovelAgentOutcome.WAITING_HUMAN ->
@@ -965,11 +968,15 @@ internal fun agentTaskToast(result: com.qianyan.model.novelagent.NovelAgentResul
     com.qianyan.model.novelagent.NovelAgentOutcome.FAILED -> {
         // M-9-FIX：detail 经 userFacingErrorText 翻译（原始异常不直出），去掉可能带的「执行失败：」前缀；
         // detail 为空或翻译不出 → 通用句。
+        // M-9 残留 b：翻译结果就是通用句「执行失败，请重试。」时只保留「请重试。」，避免两个「失败」叠加。
         val detail = result.failure?.detail
         if (detail.isNullOrBlank()) {
             "任务失败，请重试。"
         } else {
-            val translated = userFacingErrorText(detail)?.removePrefix("执行失败：")?.trim()
+            val translated = userFacingErrorText(detail)
+                ?.removePrefix("执行失败：")
+                ?.takeUnless { it.trim() == GENERIC_FAILURE_SENTENCE }
+                ?.trim()
             "任务失败：" + (translated?.takeIf { it.isNotBlank() } ?: "请重试。")
         }
     }

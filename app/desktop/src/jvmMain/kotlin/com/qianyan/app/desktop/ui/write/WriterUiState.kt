@@ -127,6 +127,14 @@ data class WriterUiState(
     /** 决议防抖窗口内禁用生成类动作；保存不受影响。 */
     val canGenerate: Boolean get() = isLoaded && !busy && !decisionLocked
 
+    /**
+     * M-10：本章已完成（Workflow 终态 COMPLETED 的纯投影）。
+     *
+     * 已完成章上「继续写」（advance）是无效主操作——advance 对 COMPLETED 直接返回、不做任何事；
+     * 操作栏据此改为呈现既有的「续篇 · 从本章续写下一章」。不是新状态机、不新增字段。
+     */
+    val chapterCompleted: Boolean get() = isLoaded && taskStatus == WriterTaskStatus.COMPLETED
+
     /** 待审期间不再发起新的改写（必须先批准或拒绝当前候选）；决议防抖窗口内同样禁用。 */
     val canRewrite: Boolean get() = isLoaded && draftId != null && !busy && !waitingForUser && !decisionLocked
 

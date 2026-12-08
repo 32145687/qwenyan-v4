@@ -89,6 +89,18 @@ class ErrorTextTest {
     }
 
     @Test
+    fun `cancelled session failure never leaks session id`() {
+        val messageText = userFacingMessageText("运行失败（SESSION_CANCELLED）：AgentSession 已取消: abc123")
+        val errorText = userFacingErrorText("执行失败：AgentSession 已取消: abc123")
+            ?: error("必须给出可读文案")
+
+        assertEquals("任务所属的会话已取消，请重新发起任务。", messageText)
+        assertEquals("任务所属的会话已取消，请重新发起任务。", errorText)
+        assertFalse("abc123" in messageText, "消息入口不得泄露会话内部 ID：$messageText")
+        assertFalse("abc123" in errorText, "错误入口不得泄露会话内部 ID：$errorText")
+    }
+
+    @Test
     fun `only author cancellation path ever contains abort wording`() {
         val results = listOf(
             userFacingMessageText(legacyFailureSummary),

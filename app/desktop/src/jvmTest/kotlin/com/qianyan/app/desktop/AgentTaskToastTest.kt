@@ -78,6 +78,21 @@ class AgentTaskToastTest {
         assertEquals("任务已取消", agentTaskToast(result(NovelAgentOutcome.CANCELLED, "运行被取消")))
     }
 
+    /** M-9 残留 b：通用句「执行失败，请重试。」不得与「任务失败」叠成两个失败。 */
+    @Test
+    fun `generic failure translation is not doubled in toast`() {
+        val msg = agentTaskToast(
+            result(
+                NovelAgentOutcome.FAILED,
+                "运行失败（EXECUTION_FAILED）",
+                NovelAgentFailure("EXECUTION_FAILED", "NullPointerException at Foo.kt:42"),
+            ),
+        )
+
+        assertEquals("任务失败：请重试。", msg)
+        assertFalse(msg.contains("执行失败"), "不得出现「任务失败：执行失败…」双失败：$msg")
+    }
+
     /** M-9-FIX：失败 toast 不得直出内部异常细节（detail 经翻译）。 */
     @Test
     fun `failed toast never leaks internal exception details`() {

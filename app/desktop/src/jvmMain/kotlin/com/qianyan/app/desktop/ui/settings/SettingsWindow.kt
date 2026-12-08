@@ -80,7 +80,7 @@ private val SETTINGS_NAV = listOf(
         ),
     ),
     SettingsGroup("写作", listOf(SettingsItem("type", "排版"))),
-    SettingsGroup("对话", listOf(SettingsItem("conversation", "对话"))),
+    SettingsGroup("对话", listOf(SettingsItem("conversation", "对话设置"))),
     SettingsGroup("高级", listOf(SettingsItem("shortcut", "键盘快捷键"))),
 )
 

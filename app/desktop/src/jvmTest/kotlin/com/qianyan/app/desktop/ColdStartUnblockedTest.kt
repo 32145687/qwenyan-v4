@@ -121,7 +121,7 @@ class ColdStartUnblockedTest {
         assertTrue("创建第一章" in agent, "缺「创建第一章」入口")
         assertTrue("shouldShowUnselectedChapterHint" in agent, "提示可见性必须走纯函数")
         assertTrue("selection?.chapterId != null" in agent, "可见性必须按「是否聚焦章节」判定（selection 可能是 Project 级默认落点）")
-        assertTrue("大纲 / 人物 / 世界观" in agent, "缺三步引导第①步锚点")
+        assertTrue("规划 / 大纲 / 写作任务" in agent, "缺三步引导的任务类型锚点")
         assertTrue("故事 · 章节" in agent, "缺三步引导第②步锚点")
         val main = Files.readString(Path.of("src/jvmMain/kotlin/com/qianyan/app/desktop/Main.kt"))
         assertTrue("launchCreateFirstChapter" in main, "侧栏空态缺「新建」入口")

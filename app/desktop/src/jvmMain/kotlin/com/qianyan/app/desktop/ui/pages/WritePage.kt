@@ -650,7 +650,13 @@ private fun ChapterBar(
                 Spacer(Modifier.width(8.dp))
                 ActionButton(if (compact) "修改" else "让 Qianyan 修改", ActionLevel.SECONDARY, ui.canRewrite, onRewrite)
                 Spacer(Modifier.width(8.dp))
-                ActionButton("继续写", ActionLevel.PRIMARY, ui.canGenerate, onContinue)
+                // M-10：已完成章上「继续写」无效（advance 对 COMPLETED 直接返回）——
+                // 主操作位改放既有的续篇（同一 onContinueNext；前置不满足时由 Controller 给降级文案）。
+                if (ui.chapterCompleted) {
+                    ActionButton("续篇 · 从本章续写下一章", ActionLevel.PRIMARY, ui.canGenerate, onContinueNext)
+                } else {
+                    ActionButton("继续写", ActionLevel.PRIMARY, ui.canGenerate, onContinue)
+                }
             }
             Box {
                 ActionButton("···", ActionLevel.TEXT, true) { setMenuOpen(true) }

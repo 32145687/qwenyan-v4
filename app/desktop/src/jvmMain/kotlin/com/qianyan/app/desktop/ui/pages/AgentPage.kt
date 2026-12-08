@@ -222,7 +222,10 @@ internal fun shouldShowUnselectedChapterHint(novelOpen: Boolean, hasChapterSelec
     novelOpen && !hasChapterSelection
 
 /**
- * A-38（O-113）· 未选章节常驻提示：大纲 / 人物 / 世界观类任务可直接下达；写作类任务需要章节，
+ * M-8（A-38 修正）· 未选章节常驻提示。
+ *
+ * 事实：NovelAgent 五个可执行技能（写作 / 改写 / 规划 / 分析 / 人物一致性）全部要求焦点章节，
+ * 世界观维护技能当前不可执行——界面不再承诺「某些任务可直接下达」，改为如实要求先创建或选择章节。
  * 提供「创建第一章」（复用既有 createNextChapter，见 [DesktopAppState.launchCreateFirstChapter]）+ 三步引导。
  */
 @Composable
@@ -237,7 +240,7 @@ private fun UnselectedChapterHint(state: DesktopAppState) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "未选章节：大纲 / 人物 / 世界观类任务可直接下达；写作类任务需要章节。",
+                "未选章节：当前的任务都需要章节——请先创建或选择一个章节。",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.text3,
                 modifier = Modifier.weight(1f),
@@ -247,7 +250,7 @@ private fun UnselectedChapterHint(state: DesktopAppState) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "① 直接下达大纲 / 人物 / 世界观任务　② 大纲就绪后到「故事 · 章节」创建章节　③ 选章写正文（保存首稿或继续写）",
+            "① 点「创建第一章」或到「故事 · 章节」创建、选择章节　② 下达规划 / 大纲 / 写作任务　③ 审批候选后入库正文",
             style = MaterialTheme.typography.labelSmall,
             color = palette.text3,
         )
