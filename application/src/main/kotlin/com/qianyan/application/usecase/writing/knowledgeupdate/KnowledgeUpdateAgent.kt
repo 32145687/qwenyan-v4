@@ -37,13 +37,31 @@ class KnowledgeUpdateAgent(
     /**
      * 从 [draft] + 已有记忆引用 提议候选知识变化（同步，无网络除非装配方注入真实 Provider）。
      * 返回候选列表；失败抛类型化 [ApplicationException]。
+     *
+     * M-21（T-KU-FENCE）：仅当解析失败（[KnowledgeUpdateException.InvalidOutput]）时做**恰好 1 次**
+     * 纠正重试（把上次拒绝原因追加给模型，并要求裸 JSON）；第二次仍失败 ⇒ 抛 InvalidOutput，
+     * detail 带两次摘要。Provider / Agent / 网络类失败**不重试**，维持既有失败语义（同 T-O109）。
      */
     fun propose(draft: Draft, existingMemories: List<String>): List<CandidateKnowledgeChange> {
+        val input = renderInput(draft, existingMemories)
         return try {
-            val result = runtime.run(KNOWLEDGE_UPDATE_AGENT, renderInput(draft, existingMemories))
-            val raw = result.answer
-                ?: throw KnowledgeUpdateException.InvalidOutput("knowledge update returned no answer")
-            KnowledgeUpdateParser.parse(raw, draft.novelId, draft.variantId, draft.scope)
+            try {
+                parseAnswer(runOnce(input), draft)
+            } catch (e: KnowledgeUpdateException.InvalidOutput) {
+                val retryInput = buildString {
+                    appendLine(input)
+                    appendLine()
+                    appendLine("上一次输出被系统拒绝：${e.message}")
+                    appendLine("请只输出 JSON 对象（不要 Markdown 代码围栏，不要解释文字）。")
+                }
+                try {
+                    parseAnswer(runOnce(retryInput), draft)
+                } catch (e2: KnowledgeUpdateException.InvalidOutput) {
+                    throw KnowledgeUpdateException.InvalidOutput(
+                        "纠正重试后仍无法解析（首次：${e.message}；第二次：${e2.message}）",
+                    )
+                }
+            }
         } catch (e: ApplicationException) {
             throw e
         } catch (e: KnowledgeUpdateException) {
@@ -61,6 +79,15 @@ class KnowledgeUpdateAgent(
             throw ApplicationException(ApplicationError.KnowledgeUpdateFailed(e.message ?: "tool failed"))
         }
     }
+
+    /** 单次 LLM 调用并取文本；无 answer 视同无法解析（仅此情形允许触发纠正重试）。 */
+    private fun runOnce(input: String): String =
+        runtime.run(KNOWLEDGE_UPDATE_AGENT, input).answer
+            ?: throw KnowledgeUpdateException.InvalidOutput("knowledge update returned no answer")
+
+    /** 严格解析；scope / variant 来自上下文注入，不由 LLM 生成。 */
+    private fun parseAnswer(raw: String, draft: Draft): List<CandidateKnowledgeChange> =
+        KnowledgeUpdateParser.parse(raw, draft.novelId, draft.variantId, draft.scope)
 
     /** 构造供 LLM 使用的输入文本：正文 + 简明已有记忆引用（不把整个库塞给 LLM）。 */
     private fun renderInput(draft: Draft, existingMemories: List<String>): String = buildString {

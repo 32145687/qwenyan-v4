@@ -91,4 +91,34 @@ class KnowledgeUpdateParserTest {
         val list = parse("""{"changes":[{"changeId":"c1","operation":"ADD","target":"t","content":"x","confidence":5}]}""")
         assertEquals(1f, list[0].confidence)
     }
+
+    /* M-21（T-KU-FENCE）：LLM 常把 JSON 包在 Markdown 代码围栏里，应剥单层后正常解析 */
+    @Test
+    fun `json fenced output parses`() {
+        val list = parse(
+            """
+            ```json
+            {"changes":[{"changeId":"c1","operation":"ADD","target":"主角","content":"已突破筑基期"}]}
+            ```
+            """.trimIndent(),
+        )
+        assertEquals(1, list.size)
+        assertEquals("主角", list.single().target)
+    }
+
+    /* 只剥单层：双层围栏剥完仍是围栏，必须仍判非法（不做容错猜测） */
+    @Test
+    fun `double fence still fails`() {
+        assertFailsWith<KnowledgeUpdateException.InvalidOutput> {
+            parse(
+                """
+                ```json
+                ```json
+                {"changes":[]}
+                ```
+                ```
+                """.trimIndent(),
+            )
+        }
+    }
 }

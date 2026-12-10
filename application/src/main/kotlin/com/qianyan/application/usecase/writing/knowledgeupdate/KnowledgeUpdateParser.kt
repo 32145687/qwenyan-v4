@@ -29,14 +29,31 @@ object KnowledgeUpdateParser {
     }
 
     private fun decode(raw: String): KnowledgeUpdateDto {
-        if (raw.isBlank()) {
+        val body = stripSingleFence(raw)
+        if (body.isBlank()) {
             throw KnowledgeUpdateException.InvalidOutput("empty knowledge update output")
         }
         return try {
-            json.decodeFromString<KnowledgeUpdateDto>(raw)
+            json.decodeFromString<KnowledgeUpdateDto>(body)
         } catch (e: Exception) {
             throw KnowledgeUpdateException.InvalidOutput("illegal json or wrong field type: ${e.message}")
         }
+    }
+
+    /**
+     * M-21（T-KU-FENCE）：剥掉**单层** Markdown 代码围栏（```json / ```）。
+     *
+     * 只在首尾**同时**是围栏时剥一层：不递归（双层围栏剥完仍非法，交由 JSON 解析拒绝）、
+     * 不猜内容（围栏之间的文本原样交给 JSON 解析）。这是结构归一化，不是"容错猜测"。
+     * 与 T-O109 `WorldModelUpdateParser.stripSingleFence` 保持同一范式。
+     */
+    private fun stripSingleFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        if (!trimmed.endsWith("```") || trimmed.length < 6) return trimmed
+        val firstBreak = trimmed.indexOf('\n')
+        if (firstBreak < 0) return trimmed
+        return trimmed.substring(firstBreak + 1, trimmed.length - 3).trim()
     }
 
     private val json = Json { ignoreUnknownKeys = true }
