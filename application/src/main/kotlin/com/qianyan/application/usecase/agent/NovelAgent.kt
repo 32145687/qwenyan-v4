@@ -5,6 +5,7 @@ import com.qianyan.agent.agents.SkillRegistry
 import com.qianyan.application.error.ApplicationError
 import com.qianyan.application.error.ApplicationException
 import com.qianyan.application.error.ErrorMapper
+import com.qianyan.application.error.userFacingFailureText
 import com.qianyan.application.usecase.UseCase
 import com.qianyan.application.usecase.action.ActionPolicyUseCases
 import com.qianyan.application.usecase.canonical.CanonicalReadUseCases
@@ -434,7 +435,9 @@ class NovelAgent internal constructor(
                     "${cancellation!!.message}（runId=${cancellation.runId}）"
                 } else {
                     // M-9-FIX：非作者中止结局 = FAILED（outcomeOf），「中止」与作者中止混淆——改为失败措辞。
-                    "运行失败（${e.code}）：${e.detail}"
+                    // M-25-FIX：summary 会经 desktop 原样落库为对话消息（Common.kt text = result.summary），
+                    // detail 在写入侧清洗用户可见文案；诊断原文仍保留在 failure.detail。
+                    "运行失败（${e.code}）：${userFacingFailureText(e.code, e.detail)}"
                 },
                 failure = NovelAgentFailure(e.code, e.detail),
             )
@@ -444,7 +447,8 @@ class NovelAgent internal constructor(
             return result(
                 outcome = NovelAgentOutcome.FAILED, request = request, intent = intent,
                 sessionId = session?.sessionId, skill = selectedSkill, pack = builtPack, state = state,
-                summary = "运行失败：${mapped.error}",
+                // M-25-FIX：summary 落库为对话消息，写入侧清洗用户可见文案（诊断原文保留在 failure.detail）。
+                summary = "运行失败：${userFacingFailureText("", mapped.error.toString())}",
                 failure = NovelAgentFailure(NovelAgentErrorCodes.EXECUTION_FAILED, mapped.error.toString()),
             )
         }
@@ -1711,14 +1715,15 @@ class NovelAgent internal constructor(
             activities.complete(activity.activityId, summary)
             value
         } catch (e: RunAbort) {
-            activities.fail(activity.activityId, e.detail)
+            // M-25-FIX：Activity.error 落库文案写入侧清洗；throw 的 detail 保留原文（诊断不丢）。
+            activities.fail(activity.activityId, userFacingFailureText(e.code, e.detail))
             throw e
         } catch (e: ApplicationException) {
-            activities.fail(activity.activityId, e.message ?: e.error.toString())
+            activities.fail(activity.activityId, userFacingFailureText("", e.message ?: e.error.toString()))
             throw RunAbort(failureCode, e.message ?: e.error.toString(), e)
         } catch (t: Throwable) {
             val mapped = errorMapper.map(t)
-            activities.fail(activity.activityId, mapped.error.toString())
+            activities.fail(activity.activityId, userFacingFailureText("", mapped.error.toString()))
             throw RunAbort(failureCode, mapped.error.toString(), mapped)
         }
     }
