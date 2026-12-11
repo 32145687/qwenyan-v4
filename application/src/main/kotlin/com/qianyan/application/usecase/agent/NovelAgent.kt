@@ -539,7 +539,8 @@ class NovelAgent internal constructor(
             return result(
                 outcome = NovelAgentOutcome.FAILED, request = request, intent = intent,
                 sessionId = session?.sessionId, skill = null, pack = null, state = state,
-                summary = "续跑失败：${mapped.error}",
+                // M-25-FIX-3：summary 落库为对话消息，mapped.error 在写入侧清洗；failure 行保留原文。
+                summary = "续跑失败：${userFacingFailureText("", mapped.error.toString())}",
                 failure = NovelAgentFailure(NovelAgentErrorCodes.EXECUTION_FAILED, mapped.error.toString()),
             )
         }
@@ -683,7 +684,8 @@ class NovelAgent internal constructor(
             return result(
                 NovelAgentOutcome.FAILED, request, intent, session?.sessionId ?: request.sessionId,
                 skill = null, pack = null, state = state,
-                summary = "桥接重试失败：${mapped.error}",
+                // M-25-FIX-3：summary 落库为对话消息，mapped.error 在写入侧清洗；failure 行保留原文。
+                summary = "桥接重试失败：${userFacingFailureText("", mapped.error.toString())}",
                 failure = NovelAgentFailure(NovelAgentErrorCodes.EXECUTION_FAILED, mapped.error.toString()),
             )
         }
@@ -796,7 +798,8 @@ class NovelAgent internal constructor(
             return result(
                 NovelAgentOutcome.FAILED, request, intent, request.sessionId,
                 skill = null, pack = null, state = state,
-                summary = "刷新审批状态失败：${mapped.error}",
+                // M-25-FIX-3：summary 落库为对话消息，mapped.error 在写入侧清洗；failure 行保留原文。
+                summary = "刷新审批状态失败：${userFacingFailureText("", mapped.error.toString())}",
                 failure = NovelAgentFailure(NovelAgentErrorCodes.EXECUTION_FAILED, mapped.error.toString()),
             )
         }
