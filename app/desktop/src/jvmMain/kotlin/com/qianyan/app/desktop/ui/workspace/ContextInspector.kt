@@ -459,27 +459,30 @@ private fun TaskTab(app: DesktopAppState, view: WorkspaceInspectorView) {
         Spacer(Modifier.height(14.dp))
 
         SectionLabel("本会话提案（内存，重启清空）")
-        val pending = view.changes
-        if (pending.isEmpty()) {
+        // M-27：提案生命周期挂提交事实（既有 committedByArtifact 查询），两个「本会话提案」区共用投影。
+        val proposals = com.qianyan.app.desktop.ui.sessionProposalItems(view.changes) { change ->
+            app.container.commits.committedByArtifact(change.artifactId) != null
+        }
+        if (proposals.isEmpty()) {
             Text("本会话暂无提案", style = MaterialTheme.typography.bodySmall, color = palette.text3)
         } else {
-            val first = pending.last()
+            val first = proposals.last()
             InspectorCard {
                 Text(
-                    first.title.ifBlank { first.summary },
+                    first.change.title.ifBlank { first.change.summary },
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.text,
                     maxLines = 2,
                 )
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Tag(statusLabel(first.status.name), palette.text2)
+                    Tag(first.tag, palette.text2)
                     Spacer(Modifier.width(6.dp))
-                    Text(shortTime(first.createdAt), style = QianyanCodeStyle, color = palette.text3)
+                    Text(shortTime(first.change.createdAt), style = QianyanCodeStyle, color = palette.text3)
                 }
-                if (pending.size > 1) {
+                if (proposals.size > 1) {
                     Spacer(Modifier.height(5.dp))
-                    Text("另有 ${pending.size - 1} 项", style = MaterialTheme.typography.labelSmall, color = palette.text3)
+                    Text("另有 ${proposals.size - 1} 项", style = MaterialTheme.typography.labelSmall, color = palette.text3)
                 }
             }
         }
@@ -788,12 +791,16 @@ private fun ChangesTab(app: DesktopAppState, view: WorkspaceInspectorView) {
         PendingGatesSection(app, view.pendingGateCount, view.pendingGates)
         Spacer(Modifier.height(14.dp))
 
-        SectionLabel("本会话提案（内存，重启清空） · ${view.changes.size}")
-        if (view.changes.isEmpty()) {
+        // M-27：与「任务」页「本会话提案」区共用同一生命周期投影（sessionProposalItems）。
+        val proposals = com.qianyan.app.desktop.ui.sessionProposalItems(view.changes) { change ->
+            app.container.commits.committedByArtifact(change.artifactId) != null
+        }
+        SectionLabel("本会话提案（内存，重启清空） · ${proposals.size}")
+        if (proposals.isEmpty()) {
             InspectorEmpty("暂无内容", "本会话还没有提案。")
         }
-        view.changes.reversed().forEach { change ->
-            ChangeBlock(change)
+        proposals.reversed().forEach { item ->
+            ChangeBlock(item)
             Spacer(Modifier.height(10.dp))
         }
 
@@ -914,7 +921,8 @@ private fun WorldModelConflictsHint(app: DesktopAppState) {
  * 属行为新增，本次未接线（不伪造按钮）。
  */
 @Composable
-private fun ChangeBlock(change: InspectorChangeView) {
+private fun ChangeBlock(item: com.qianyan.app.desktop.ui.SessionProposalItem) {
+    val change = item.change
     val palette = QianyanTheme.palette
     InspectorCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -931,7 +939,7 @@ private fun ChangeBlock(change: InspectorChangeView) {
         Spacer(Modifier.height(5.dp))
         Text(
             listOf(
-                statusLabel(change.status.name),
+                item.tag,
                 "新增 ${formatCount(change.addedLines)}",
                 "删除 ${formatCount(change.removedLines)}",
                 shortTime(change.createdAt),

@@ -82,6 +82,8 @@ import com.qianyan.app.desktop.di.DesktopGraph
 import com.qianyan.app.desktop.ui.ActionButton
 import com.qianyan.app.desktop.ui.ActionLevel
 import com.qianyan.app.desktop.ui.DesktopAppState
+import com.qianyan.app.desktop.ui.detectRunningWork
+import com.qianyan.app.desktop.ui.runningTaskText
 import com.qianyan.app.desktop.ui.HLine
 import com.qianyan.app.desktop.ui.ListRow
 import com.qianyan.app.desktop.ui.PanelToggle
@@ -384,8 +386,21 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
     }
 
     // Workspace：当前对象变化 / 数据变化时重读 Inspector（只读投影）
-    LaunchedEffect(state.novel?.projectId, state.refreshKey, state.workspace.selection) {
+    // M-27：必须挂 gateRefreshKey——批准 / 入库事件只递增它（O-106），不挂则检查器提案卡与
+    // 待审批卡（共 N 项 · 待处理）在决议后陈旧，与状态栏「待确认 0」矛盾。
+    LaunchedEffect(state.novel?.projectId, state.refreshKey, state.workspace.selection, state.gateRefreshKey) {
         state.workspace.load()
+    }
+    // M-28：运行态识别（既有状态刷新点驱动：作品 / 选择 / 刷新键 / 写作忙收敛；无常驻轮询）。
+    LaunchedEffect(state.novel?.novelId, state.refreshKey, state.gateRefreshKey, state.workspace.selection, state.writerBusy) {
+        val novelId = state.novel?.novelId
+        state.runningWorkPresent = if (novelId == null) {
+            false
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { detectRunningWork(state.container, novelId) }.getOrDefault(false)
+            }
+        }
     }
     LaunchedEffect(state.projectId, state.refreshKey, state.gateRefreshKey) {
         val pid = state.projectId
@@ -1374,7 +1389,8 @@ internal fun clearProviderMessageOnSettingsClose(state: DesktopAppState) {
 @Composable
 private fun StatusBar(state: DesktopAppState) {
     val palette = QianyanTheme.palette
-    val s = state.status
+    // M-28：非终态 Task 存在时把过期终态任务文案投影为「运行中」（纯函数 [runningTaskText]）。
+    val s = state.status.copy(task = runningTaskText(state.status.task, state.runningWorkPresent))
     Row(
         Modifier.fillMaxWidth().height(QianyanDimens.StatusBar).background(palette.surface)
             .padding(horizontal = 15.dp),
