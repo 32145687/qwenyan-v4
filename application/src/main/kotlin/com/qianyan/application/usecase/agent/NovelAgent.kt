@@ -401,7 +401,8 @@ class NovelAgent internal constructor(
                             sessions.pause(sessionId) // D5：候选保留在会话内，供查看或显式重试
                             result(
                                 NovelAgentOutcome.CANDIDATE_UNBRIDGED, request, intent, sessionId, skill, pack, state,
-                                summary = "候选未进入正式审批：${bridge.reason}；候选已保留，可显式重试或丢弃（不构成正式审批）",
+                                // M-25-FIX-2：summary 落库为对话消息，reason 在写入侧清洗；failure.detail 保留原文。
+                                summary = "候选未进入正式审批：${userFacingFailureText(NovelAgentErrorCodes.BRIDGE_FAILED, bridge.reason)}；候选已保留，可显式重试或丢弃（不构成正式审批）",
                                 approvalState = NovelAgentApprovalState.UNBRIDGED,
                                 failure = NovelAgentFailure(NovelAgentErrorCodes.BRIDGE_FAILED, bridge.reason),
                             )
@@ -528,7 +529,8 @@ class NovelAgent internal constructor(
             return result(
                 outcome = outcomeOf(e.code), request = request, intent = intent,
                 sessionId = session?.sessionId, skill = null, pack = null, state = state,
-                summary = "续跑中止（${e.code}）：${e.detail}",
+                // M-25-FIX-2：summary 落库为对话消息，detail 在写入侧清洗；failure.detail 保留原文。
+                summary = "续跑中止（${e.code}）：${userFacingFailureText(e.code, e.detail)}",
                 failure = NovelAgentFailure(e.code, e.detail),
             )
         } catch (t: Throwable) {
@@ -603,7 +605,8 @@ class NovelAgent internal constructor(
         } catch (e: RunAbort) {
             return result(
                 NovelAgentOutcome.FAILED, request, intent, session?.sessionId ?: request.sessionId, skill = null, pack = null, state = state,
-                summary = "拒绝流程中止（${e.code}）：${e.detail}",
+                // M-25-FIX-2：summary 落库为对话消息，detail 在写入侧清洗；failure.detail 保留原文。
+                summary = "拒绝流程中止（${e.code}）：${userFacingFailureText(e.code, e.detail)}",
                 failure = NovelAgentFailure(e.code, e.detail),
             )
         }
@@ -651,7 +654,8 @@ class NovelAgent internal constructor(
                 is BridgeResult.Failed -> result(
                     NovelAgentOutcome.CANDIDATE_UNBRIDGED, request, intent, session.sessionId,
                     skill = null, pack = null, state = state,
-                    summary = "候选仍未进入正式审批：${bridge.reason}；候选已保留，可处理后重试",
+                    // M-25-FIX-2：summary 落库为对话消息，reason 在写入侧清洗；failure.detail 保留原文。
+                    summary = "候选仍未进入正式审批：${userFacingFailureText(NovelAgentErrorCodes.BRIDGE_FAILED, bridge.reason)}；候选已保留，可处理后重试",
                     approvalState = NovelAgentApprovalState.UNBRIDGED,
                     failure = NovelAgentFailure(NovelAgentErrorCodes.BRIDGE_FAILED, bridge.reason),
                 )
@@ -662,9 +666,9 @@ class NovelAgent internal constructor(
                 outcomeOf(e.code), request, intent, session?.sessionId ?: request.sessionId,
                 skill = null, pack = null, state = state,
                 summary = if (e.code == NovelAgentErrorCodes.ARTIFACT_NOT_FOUND) {
-                    "候选已失效（可能因进程重启）：${e.detail}；请重新发起任务"
+                    "候选已失效（可能因进程重启）：${userFacingFailureText(e.code, e.detail)}；请重新发起任务"
                 } else {
-                    "桥接重试中止（${e.code}）：${e.detail}"
+                    "桥接重试中止（${e.code}）：${userFacingFailureText(e.code, e.detail)}"
                 },
                 approvalState = if (e.code == NovelAgentErrorCodes.ARTIFACT_NOT_FOUND) {
                     NovelAgentApprovalState.UNBRIDGED
@@ -776,9 +780,9 @@ class NovelAgent internal constructor(
                 outcomeOf(e.code), request, intent, request.sessionId,
                 skill = null, pack = null, state = state,
                 summary = if (e.code == NovelAgentErrorCodes.ARTIFACT_NOT_FOUND) {
-                    "候选已失效（可能因进程重启）：${e.detail}；请重新发起任务"
+                    "候选已失效（可能因进程重启）：${userFacingFailureText(e.code, e.detail)}；请重新发起任务"
                 } else {
-                    "刷新审批状态中止（${e.code}）：${e.detail}"
+                    "刷新审批状态中止（${e.code}）：${userFacingFailureText(e.code, e.detail)}"
                 },
                 approvalState = if (e.code == NovelAgentErrorCodes.ARTIFACT_NOT_FOUND) {
                     NovelAgentApprovalState.UNBRIDGED
