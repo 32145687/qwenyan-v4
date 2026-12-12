@@ -921,6 +921,8 @@ class ApplicationContainer(
             commits = commits,
             workingDrafts = workingDrafts,
             vocabularyRules = vocabularyRules,
+            sessions = agentSessions,
+            activities = activities,
             errorMapper = errorMapper,
         )
 

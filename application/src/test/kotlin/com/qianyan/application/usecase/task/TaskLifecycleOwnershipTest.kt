@@ -337,6 +337,8 @@ class TaskLifecycleOwnershipTest {
                 commits = app.commits,
                 workingDrafts = app.workingDrafts,
                 vocabularyRules = app.vocabularyRules,
+                sessions = app.agentSessions,
+                activities = app.activities,
                 errorMapper = ErrorMapper,
             )
 

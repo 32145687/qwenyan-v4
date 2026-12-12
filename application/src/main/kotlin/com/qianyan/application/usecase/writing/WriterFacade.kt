@@ -3,6 +3,7 @@ package com.qianyan.application.usecase.writing
 import com.qianyan.application.error.ApplicationError
 import com.qianyan.application.error.ApplicationException
 import com.qianyan.application.error.ErrorMapper
+import com.qianyan.application.error.userFacingFailureText
 import com.qianyan.application.usecase.UseCase
 import com.qianyan.application.usecase.chapter.ChapterUseCases
 import com.qianyan.application.usecase.commit.CommitUseCases
@@ -58,6 +59,9 @@ class WriterFacade(
     private val commits: CommitUseCases,
     private val workingDrafts: com.qianyan.application.usecase.draft.WorkingDraftUseCases,
     private val vocabularyRules: VocabularyRuleUseCases,
+    /** M-26：修订链观测（AgentSession + Activity 发射用；复用既有 I4 语义，不造第二套日志）。 */
+    private val sessions: com.qianyan.application.usecase.session.AgentSessionUseCases,
+    private val activities: com.qianyan.application.usecase.log.ActivityUseCases,
     errorMapper: ErrorMapper,
 ) : WriterGateway, UseCase(errorMapper) {
 
@@ -228,10 +232,16 @@ class WriterFacade(
         // O-76（A-26）：Task 生命周期归创建方——create → start → 成功 complete / 失败 fail。
         // 两个任务都成功才 complete；任一阶段失败，另一任务按当前状态补偿（RUNNING→fail，PENDING→cancel）。
         // O-92：start 单独 try——start 抛错时新任务仍停在 PENDING，只能 cancel（状态机禁止 PENDING→FAILED）。
+        // M-26：修订链观测窗口起点——复用既有 I4 语义（AgentSession + ActivityUseCases），
+        // kind 沿用既有词汇 CRITIQUE / REVISION（与 WorkflowStep 相位同名），不造第二套日志。
+        // 会话经既有状态机 CREATED → ACTIVE（进入工作）后，收尾 complete / fail 均为合法单步转换。
+        val obsSessionId = sessions.activate(sessions.startSession(novelId).sessionId).sessionId
         val critiqueTaskId = taskManager.create(TaskType.WRITING)
         try {
             taskManager.start(critiqueTaskId)
         } catch (t: Throwable) {
+            // M-26：失败先收敛观测再补偿、再 throw（诊断原文保留）。
+            runCatching { sessions.fail(obsSessionId) }
             runCatching { taskManager.cancel(critiqueTaskId) }
             throw t
         }
@@ -239,18 +249,24 @@ class WriterFacade(
         try {
             taskManager.start(revisionTaskId)
         } catch (t: Throwable) {
+            runCatching { sessions.fail(obsSessionId) }
             failOrCancel(critiqueTaskId, describeFailure(t))
             runCatching { taskManager.cancel(revisionTaskId) }
             throw t
         }
+        val critiqueActivity = activities.start(obsSessionId, "CRITIQUE", "「让 Qianyan 修改」修订链：评审")
         val verdict = try {
             critique.execute(critiqueTaskId, current)
         } catch (t: Throwable) {
             val reason = describeFailure(t)
+            runCatching { activities.fail(critiqueActivity.activityId, userFacingFailureText("", reason)) }
+            runCatching { sessions.fail(obsSessionId) }
             failOrCancel(critiqueTaskId, reason)
             failOrCancel(revisionTaskId, reason)
             throw t
         }
+        activities.complete(critiqueActivity.activityId, "「让 Qianyan 修改」修订链：评审完成")
+        val revisionActivity = activities.start(obsSessionId, "REVISION", "「让 Qianyan 修改」修订链：修订")
         val revised = try {
             revision.reviseWorking(
                 revisionTaskId,
@@ -261,12 +277,17 @@ class WriterFacade(
             )
         } catch (t: Throwable) {
             val reason = describeFailure(t)
+            runCatching { activities.fail(revisionActivity.activityId, userFacingFailureText("", reason)) }
+            runCatching { sessions.fail(obsSessionId) }
             failOrCancel(revisionTaskId, reason)
             failOrCancel(critiqueTaskId, reason)
             throw t
         }
+        activities.complete(revisionActivity.activityId, "「让 Qianyan 修改」修订链：修订完成")
         taskManager.complete(critiqueTaskId)
         taskManager.complete(revisionTaskId)
+        // M-26：观测窗口收尾（评审 + 修订均完成）——会话收敛 COMPLETED。
+        sessions.complete(obsSessionId)
         // T-O37-A：改写路径与继续写共用同一引擎/同一规则读取（不复制实现）。
         val applied = VocabularyRuleEngine.apply(
             revised,
