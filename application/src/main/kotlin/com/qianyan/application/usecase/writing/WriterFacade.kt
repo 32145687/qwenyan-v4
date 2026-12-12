@@ -173,18 +173,46 @@ class WriterFacade(
         onDelta: ((String) -> Unit)?,
     ): ChapterWorkflowProgress {
         return WriterDeltaSink.withSink(onDelta) {
+            // M-26B：观测窗口起点——两步法 CREATED → ACTIVE（照 M-26 先例），kind 沿用既有词汇。
+            val obsSessionId = sessions.activate(sessions.startSession(novelId).sessionId).sessionId
+            // M-26B：活动句柄（抛错兜底收敛用；吸收式失败在推进结果处收敛）。
+            var openActivityId: com.qianyan.model.ActivityId? = null
+            try {
             // P2/FD-1：只有**本次推进真正新产生**的 Draft 才打受控 Markdown 标记。
             // 先记录推进前的 Draft 身份，避免把章节上已有的 legacy Draft（format=null）当成"新 AI Draft"回溯迁移
             // ——例如章节 Workflow 已 COMPLETED、本次 advance 不产生新 Draft 的情况。
             val draftBefore = drafts.latestDraft(chapterId)?.draftId
             if (workflow.getChapterProgress(chapterId).phase == ChapterPhase.NOT_STARTED) {
+                openActivityId = activities.start(obsSessionId, "PLANNING", "「继续写」创作链：创建章节工作流并规划").activityId
                 workflow.startChapter(novelId, variantId, chapterId)
+                activities.complete(openActivityId!!, "「继续写」创作链：创建章节工作流并规划完成")
+                openActivityId = null
             }
+            openActivityId = activities.start(obsSessionId, "WRITING", "「继续写」创作链：推进").activityId
             val progress = workflow.advance(chapterId)
+            // M-26B：推进结果相位记入 summary；吸收式失败（runForward 既有语义：LLM 链失败以
+            // FAILED 相位投影呈现、不抛错）在此收敛观测（活动 fail + 会话 fail，清洗口径同 M-26）。
+            if (progress.phase == ChapterPhase.FAILED) {
+                activities.fail(openActivityId!!, userFacingFailureText("", progress.failureMessage ?: "创作链推进失败"))
+                openActivityId = null
+                runCatching { sessions.fail(obsSessionId) }
+            } else {
+                activities.complete(openActivityId!!, "「继续写」创作链：推进至 ${progress.phase.name}")
+                openActivityId = null
+            }
             drafts.latestDraft(chapterId)
                 ?.takeIf { it.draftId != draftBefore }
                 ?.let { drafts.stampControlledMarkdown(it) }
+            if (progress.phase != ChapterPhase.FAILED) {
+                sessions.complete(obsSessionId)
+            }
             progress
+            } catch (t: Throwable) {
+                // M-26B：抛错兜底——先收敛观测再 throw（诊断原文保留；清洗口径同 M-26）。
+                openActivityId?.let { id -> runCatching { activities.fail(id, userFacingFailureText("", describeFailure(t))) } }
+                runCatching { sessions.fail(obsSessionId) }
+                throw t
+            }
         }
     }
 
