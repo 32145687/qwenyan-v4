@@ -300,4 +300,22 @@ class ChapterWorkflowObservabilityTest {
             assertEquals(0, activityRows(handle).size, "护栏入口不得产生活动")
         }
     }
+
+    /* g. M-26D 显式契约：advanceQuiet 直调零发射（上游已自包窗口时使用，替换调用栈嗅探式抑制） */
+    @Test
+    fun `advanceQuiet drives workflow without emitting observation`() {
+        withEnv(okGateway()) { app, handle ->
+            val seeded = seed(app)
+            app.workflowFacade.startChapter(seeded.novelId, null, seeded.chapterId)
+
+            val progress = app.workflowFacade.advanceQuiet(seeded.chapterId)
+
+            assertTrue(
+                progress.phase != ChapterPhase.NOT_STARTED,
+                "advanceQuiet 必须真的推进 workflow（不是空实现），实际 ${progress.phase}",
+            )
+            assertEquals(0, sessionRows(handle).size, "advanceQuiet 不得产生会话")
+            assertEquals(0, activityRows(handle).size, "advanceQuiet 不得产生活动")
+        }
+    }
 }

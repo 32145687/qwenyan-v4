@@ -95,9 +95,25 @@ class ChapterWorkflowFacade(
         val wf = requireWorkflowByChapter(chapterId)
         // M-26C：一次调用 = 一个观测窗口（kind 用入口语义词 ADVANCE；推进结果相位记入 summary）。
         return observeDriverEntry(wf.novelId, "ADVANCE", "「继续创作」推进链") {
-            guard { orchestrator.runForward(wf.workflowId, allowReentryAfterReject = true) }
-            projectAfterRun(wf, chapterId)
+            advanceCore(wf, chapterId)
         }
+    }
+
+    /**
+     * M-26D：不发射观测的推进变体（显式契约，替换 M-26C 的调用栈嗅探式嵌套抑制）。
+     *
+     * 供**上游已自包观测窗口**的调用方使用（当前唯一：WriterFacade「继续写」链，已发
+     * PLANNING / WRITING 活动）；与 [advance] 的推进语义逐字一致，仅去掉观测发射。
+     */
+    override fun advanceQuiet(chapterId: ChapterId): ChapterWorkflowProgress {
+        val wf = requireWorkflowByChapter(chapterId)
+        return advanceCore(wf, chapterId)
+    }
+
+    /** advance 的推进主体（原语义零改动；观测版与 quiet 版共享）。 */
+    private fun advanceCore(wf: Workflow, chapterId: ChapterId): ChapterWorkflowProgress {
+        guard { orchestrator.runForward(wf.workflowId, allowReentryAfterReject = true) }
+        return projectAfterRun(wf, chapterId)
     }
 
     /**
@@ -295,11 +311,6 @@ class ChapterWorkflowFacade(
         label: String,
         block: () -> ChapterWorkflowProgress,
     ): ChapterWorkflowProgress {
-        // M-26C 嵌套抑制：WriterFacade（M-26B）已在自己的 continueWriting 窗口内发射
-        // PLANNING/WRITING 活动，并回调本 facade 的 advance / resume。若此处再发一次，
-        // 同一次用户操作会落两条会话两套活动（既有 WriteObservabilityTest 计数随之失真）。
-        // 判定依据 = 调用栈来自 WriterFacade；不改白名单外的 WriterFacade，故采用调用方识别。
-        if (nestedUnderExistingObservation()) return block()
         val sessionId = sessions.activate(sessions.startSession(novelId).sessionId).sessionId
         val activityId = activities.start(sessionId, kind, "$label：推进").activityId
         return try {
@@ -323,12 +334,6 @@ class ChapterWorkflowFacade(
     /** 失败原因文本：类型化错误取 error 描述，其余取 message（照 WriterFacade 同款口径）。 */
     private fun describeFailure(t: Throwable): String =
         (t as? ApplicationException)?.error?.toString() ?: (t.message ?: t.toString())
-
-    /** M-26C：当前调用是否由 M-26B 的 WriterFacade 发起（该层已自包观测窗口，避免双重计数）。 */
-    private fun nestedUnderExistingObservation(): Boolean =
-        StackWalker.getInstance().walk { frames ->
-            frames.anyMatch { frame -> frame.className == WRITER_FACADE_CLASS }
-        }
 
     /* ---------- 用户层进度投影（只读；不推进状态） ---------- */
 
@@ -445,9 +450,6 @@ class ChapterWorkflowFacade(
     private companion object {
         /** T-O82b-F：失败摘要上限（attempt 原文可能很长，UI 只展示这一段）。 */
         const val FAILURE_MESSAGE_LIMIT: Int = 200
-
-        /** M-26C：M-26B 已自包观测窗口的上层 Facade 类名（嵌套抑制判定用）。 */
-        const val WRITER_FACADE_CLASS: String = "com.qianyan.application.usecase.writing.WriterFacade"
     }
 }
 
@@ -497,6 +499,12 @@ data class ChapterWorkflowProgress(
 interface ChapterWorkflowGateway {
     fun startChapter(novelId: NovelId, variantId: VariantId?, chapterId: ChapterId, kind: WorkflowKind = WorkflowKind.WRITE_NOVEL): ChapterWorkflowProgress
     fun advance(chapterId: ChapterId): ChapterWorkflowProgress
+    /**
+     * M-26D：不发射观测的推进变体——供**上游已自包观测窗口**的调用方使用
+     * （当前唯一：WriterFacade「继续写」链，已发 PLANNING / WRITING 活动）。
+     * 默认委托 [advance]，既有测试替身零改动（未实现即用默认，不破编译、不动断言）。
+     */
+    fun advanceQuiet(chapterId: ChapterId): ChapterWorkflowProgress = advance(chapterId)
     fun resume(chapterId: ChapterId): ChapterWorkflowProgress
     fun getChapterProgress(chapterId: ChapterId): ChapterWorkflowProgress
     fun approve(chapterId: ChapterId): ChapterWorkflowProgress

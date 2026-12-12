@@ -189,7 +189,8 @@ class WriterFacade(
                 openActivityId = null
             }
             openActivityId = activities.start(obsSessionId, "WRITING", "「继续写」创作链：推进").activityId
-            val progress = workflow.advance(chapterId)
+            // M-26D：本类已自包观测窗口（PLANNING / WRITING），推进走显式 quiet 契约，避免双重计数。
+            val progress = workflow.advanceQuiet(chapterId)
             // M-26B：推进结果相位记入 summary；吸收式失败（runForward 既有语义：LLM 链失败以
             // FAILED 相位投影呈现、不抛错）在此收敛观测（活动 fail + 会话 fail，清洗口径同 M-26）。
             if (progress.phase == ChapterPhase.FAILED) {
