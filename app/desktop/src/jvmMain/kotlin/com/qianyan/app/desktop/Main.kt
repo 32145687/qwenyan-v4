@@ -365,6 +365,10 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
         withContext(Dispatchers.IO) {
             runCatching { state.container.taskQueue.recoverOnStartup() }
             runCatching { state.container.taskLifecycleSweeper.sweepOnStartup() }
+            // M-22-23：Agent 日志层启动清扫（会话 / 活动）——与 M-6 Task 清扫同一启动时序，
+            // runCatching 包裹不阻断启动；收敛入口为既有用例的新增方法（不碰 Task / TaskQueueItem）。
+            runCatching { state.container.agentSessions.sweepOrphanedSessions() }
+            runCatching { state.container.activities.sweepOrphanedActivities() }
         }
     }
 

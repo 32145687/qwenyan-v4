@@ -153,6 +153,8 @@ class RuntimeEventMapperTest {
             override fun get(activityId: ActivityId) = null
             override fun listBySession(sessionId: AgentSessionId): List<com.qianyan.model.log.Activity> = emptyList()
             override fun listByProject(projectId: ProjectId): List<com.qianyan.model.log.Activity> = emptyList()
+            // M-22-23：接口扩查询方法后替身补齐（不改既有断言）
+            override fun findRunningActivities(startedBefore: kotlinx.datetime.Instant): List<com.qianyan.model.log.Activity> = emptyList()
         }
         val throwingTools = object : ToolCallLogRepository {
             override fun save(call: com.qianyan.model.log.ToolCallLog) = throw IllegalStateException("boom")

@@ -63,6 +63,24 @@ class ActivityUseCases(
     fun fail(activityId: ActivityId, error: String): Activity =
         transition(activityId, AgentLogStatus.FAILED) { it.copy(error = error) }
 
+    /**
+     * M-22-23 · 启动清扫收敛入口（仅新增方法，不改既有签名与语义）：崩溃遗留的 RUNNING 活动
+     * → FAILED（error = [reason] 回收原因，句式照 M-6「启动清扫：进程崩溃遗留…回收」风格）。
+     * 只收 startedAt 不晚于 [threshold] 的遗留（启动时刻阈值，清扫后新建的永不误杀）。
+     * 幂等：重复调用 = 0；单条失败跳过不中断。返回清扫条数。
+     */
+    fun sweepOrphanedActivities(
+        threshold: Instant = now(),
+        reason: String = "启动清扫：进程崩溃遗留活动回收（M-22+23）",
+    ): Int {
+        var swept = 0
+        activities.findRunningActivities(threshold).forEach { activity ->
+            val converged = runCatching { fail(activity.activityId, reason) }
+            if (converged.isSuccess) swept++
+        }
+        return swept
+    }
+
     /** 记录取消（`RUNNING → CANCELLED`，写 completedAt）。 */
     fun cancel(activityId: ActivityId): Activity = transition(activityId, AgentLogStatus.CANCELLED) { it }
 

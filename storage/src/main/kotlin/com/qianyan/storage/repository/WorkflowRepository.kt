@@ -1,5 +1,6 @@
 package com.qianyan.storage.repository
 
+import kotlinx.datetime.Instant
 import com.qianyan.model.DraftId
 import com.qianyan.model.NovelId
 import com.qianyan.model.VariantId
@@ -43,6 +44,9 @@ interface WorkflowRepository {
     fun getAttempt(stepId: WorkflowStepId, attemptNo: Int): WorkflowStepAttempt?
     fun listAttempts(stepId: WorkflowStepId): List<WorkflowStepAttempt>
     fun updateAttempt(attempt: WorkflowStepAttempt)
+
+    /** M-22-23 · 启动清扫只读查询：started_at 不晚于阈值的进行态执行尝试（RUNNING）。 */
+    fun findRunningAttempts(startedBefore: Instant): List<WorkflowStepAttempt>
 
     /* ---- HumanGate ---- */
     fun createGate(gate: WorkflowHumanGate)

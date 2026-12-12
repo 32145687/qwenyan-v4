@@ -48,6 +48,7 @@ import com.qianyan.app.desktop.ui.ActionLevel
 import com.qianyan.app.desktop.ui.CreationMessage
 import com.qianyan.app.desktop.ui.CreationMessageRole
 import com.qianyan.app.desktop.ui.DesktopAppState
+import com.qianyan.app.desktop.ui.durableReviseEntryVisible
 import com.qianyan.app.desktop.ui.ExecutionTraceRow
 import com.qianyan.app.desktop.ui.HLine
 import com.qianyan.app.desktop.ui.Workspace
@@ -168,6 +169,8 @@ fun AgentPage(state: DesktopAppState) {
                 ) {
                     messages.forEach { message -> MessageBlock(message) }
                     AgentResultCard(state)
+                    // M-22：重启形态修订恢复入口（durable 相位判定，不依赖内存任务结果）。
+                    DurableReviseEntry(state)
                     // DSH-08B：最近一轮执行过程（只读既有 Activity / ToolCallLog；开关控制显示）。
                     if (state.showExecutionTrace && state.lastExecutionTrace.isNotEmpty()) {
                         ExecutionTracePanel(state)
@@ -338,6 +341,53 @@ private fun MessageBlock(message: CreationMessage) {
 
 /* ---------------- 任务状态与后续操作 ---------------- */
 
+/**
+ * M-22 · 「继续推进修订（REVISION）」按钮（UNBRIDGED 分支与重启形态 durable 入口共用；字面与行为不变）。
+ * 动作沿用既有 workflowFacade.resume（runForward 驱动 REVISION → … → 人工门收敛）。
+ */
+@Composable
+private fun ContinueRevisionButton(state: DesktopAppState, taskChapterId: com.qianyan.model.ChapterId) {
+    val scope = rememberCoroutineScope()
+    ActionButton("继续推进修订（REVISION）", ActionLevel.SECONDARY, !state.busy) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { state.container.workflowFacade.resume(taskChapterId) }
+                .onFailure { state.toast("推进失败：${it.message ?: it::class.simpleName}") }
+            withContext(Dispatchers.Main) { state.refreshAgentCandidate() }
+        }
+    }
+}
+
+/**
+ * M-22 · 重启形态修订恢复入口：内存无任务结果（lastAgentResult 重启即失）但当前章 durable 相位
+ * 为 REVISING 时，仍给出「继续推进修订」入口（可见性投影 [durableReviseEntryVisible] 纯函数；
+ * getChapterProgress 查询失败 runCatching 降级不显示）。
+ */
+@Composable
+private fun DurableReviseEntry(state: DesktopAppState) {
+    val palette = QianyanTheme.palette
+    val chapterId = state.workspace.selection?.chapterId ?: return
+    val phase = runCatching {
+        state.container.workflowFacade.getChapterProgress(chapterId).phase.name
+    }.getOrNull()
+    if (!durableReviseEntryVisible(state.lastAgentResult != null, phase)) return
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp)
+            .clip(RoundedCornerShape(QianyanShapes.r3))
+            .border(1.dp, palette.lineStrong, RoundedCornerShape(QianyanShapes.r3))
+            .padding(14.dp),
+    ) {
+        Text("任务状态", style = MaterialTheme.typography.titleSmall, color = palette.text2)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "检测到本章修订链尚未完成（REVISING）。重启后无需重新发起任务，可直接继续推进。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.text,
+        )
+        Spacer(Modifier.height(10.dp))
+        ContinueRevisionButton(state, chapterId)
+    }
+}
+
 @Composable
 private fun AgentResultCard(state: DesktopAppState) {
     val result = state.lastAgentResult ?: return
@@ -412,14 +462,8 @@ private fun AgentResultCard(state: DesktopAppState) {
                         state.container.workflowFacade.getChapterProgress(taskChapterId).phase ==
                             com.qianyan.application.usecase.workflow.ChapterPhase.REVISING
                     }.getOrDefault(false)
-                    if (revising) {
-                        ActionButton("继续推进修订（REVISION）", ActionLevel.SECONDARY, !state.busy) {
-                            scope.launch(Dispatchers.IO) {
-                                runCatching { state.container.workflowFacade.resume(taskChapterId) }
-                                    .onFailure { state.toast("推进失败：${it.message ?: it::class.simpleName}") }
-                                withContext(Dispatchers.Main) { state.refreshAgentCandidate() }
-                            }
-                        }
+                    if (revising && taskChapterId != null) {
+                        ContinueRevisionButton(state, taskChapterId)
                     } else {
                         ActionButton("重试接入审批", ActionLevel.SECONDARY, true) { state.retryAgentBridge() }
                         ActionButton("丢弃候选", ActionLevel.TEXT, true) { state.discardAgentCandidate() }

@@ -39,3 +39,9 @@ SELECT * FROM AgentSession
 WHERE project_id = :project_id AND status IN ('CREATED', 'ACTIVE', 'PAUSED')
 ORDER BY created_at DESC, session_id DESC
 LIMIT 1;
+-- M-22-23 · 启动清扫只读查询：崩溃遗留的进行态会话（ACTIVE / CREATED；PAUSED 是用户主动暂停，
+-- 不归崩溃恢复管，不在射程）。照 Task.sq selectNonTerminalTasksBefore 先例（零 schema）。
+findSweepableSessionsBefore:
+SELECT * FROM AgentSession
+WHERE status IN (:state_a, :state_b) AND created_at <= :created_before
+ORDER BY created_at ASC, rowid ASC;

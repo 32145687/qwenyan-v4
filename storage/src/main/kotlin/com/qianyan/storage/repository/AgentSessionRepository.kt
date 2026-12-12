@@ -1,6 +1,7 @@
 package com.qianyan.storage.repository
 
 import com.qianyan.model.AgentSessionId
+import kotlinx.datetime.Instant
 import com.qianyan.model.ProjectId
 import com.qianyan.model.session.AgentSession
 
@@ -27,4 +28,7 @@ interface AgentSessionRepository {
 
     /** 最近的**未完成（可恢复）**会话（CREATED / ACTIVE / PAUSED）；无则返回 null。 */
     fun findResumableByProject(projectId: ProjectId): AgentSession?
+
+    /** M-22-23 · 启动清扫只读查询：created_at 不晚于阈值的进行态会话（ACTIVE / CREATED；PAUSED 不在射程）。 */
+    fun findSweepableSessions(createdBefore: Instant): List<AgentSession>
 }

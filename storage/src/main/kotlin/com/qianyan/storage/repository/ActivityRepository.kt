@@ -2,6 +2,7 @@ package com.qianyan.storage.repository
 
 import com.qianyan.model.ActivityId
 import com.qianyan.model.AgentSessionId
+import kotlinx.datetime.Instant
 import com.qianyan.model.ProjectId
 import com.qianyan.model.log.Activity
 
@@ -25,4 +26,7 @@ interface ActivityRepository {
 
     /** 项目内活动（时序升序；不得跨 Project 泄漏）。 */
     fun listByProject(projectId: ProjectId): List<Activity>
+
+    /** M-22-23 · 启动清扫只读查询：started_at 不晚于阈值的进行态活动（RUNNING）。 */
+    fun findRunningActivities(startedBefore: Instant): List<Activity>
 }

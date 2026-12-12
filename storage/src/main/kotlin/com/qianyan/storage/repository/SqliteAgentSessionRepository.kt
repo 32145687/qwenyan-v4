@@ -3,7 +3,9 @@ package com.qianyan.storage.repository
 import com.qianyan.model.AgentSessionId
 import com.qianyan.model.ProjectId
 import com.qianyan.model.session.AgentSession
+import com.qianyan.model.session.AgentSessionStatus
 import com.qianyan.storage.db.QianyanDb
+import kotlinx.datetime.Instant
 
 /** [AgentSessionRepository] 的 SQLDelight + SQLite 实现（I3）。 */
 class SqliteAgentSessionRepository(
@@ -36,4 +38,12 @@ class SqliteAgentSessionRepository(
     override fun findResumableByProject(projectId: ProjectId): AgentSession? =
         db.agentSessionQueries.findResumableSessionByProject(projectId.value).executeAsOneOrNull()
             ?.let { StorageMappers.dbAgentSession(it) }
+
+    // M-22-23 · 启动清扫只读查询（零 schema；照 SqliteTaskRepository.findNonTerminalTasks 先例）。
+    override fun findSweepableSessions(createdBefore: Instant): List<AgentSession> =
+        db.agentSessionQueries.findSweepableSessionsBefore(
+            state_a = AgentSessionStatus.ACTIVE.name,
+            state_b = AgentSessionStatus.CREATED.name,
+            created_before = createdBefore.toEpochMilliseconds(),
+        ).executeAsList().map { StorageMappers.dbAgentSession(it) }
 }

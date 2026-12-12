@@ -1529,6 +1529,13 @@ fun ErrorState(message: String? = null, onRetry: (() -> Unit)? = null, modifier:
 
 /* ---------------- M-27-28 · 状态投影（纯函数，先红后绿） ---------------- */
 
+/**
+ * M-22：重启形态「继续推进修订」入口投影（纯函数）——内存无任务结果（重启即失）但当前章
+ * durable 相位为 REVISING 时给出恢复入口；查询失败（durablePhase=null）降级不显示。
+ */
+internal fun durableReviseEntryVisible(lastAgentResultPresent: Boolean, durablePhase: String?): Boolean =
+    !lastAgentResultPresent && durablePhase == "REVISING"
+
 /** M-27：会话提案生命周期投影条目——两个「本会话提案」区共用同一生命周期判断。 */
 internal data class SessionProposalItem(
     val change: com.qianyan.model.workspace.InspectorChangeView,

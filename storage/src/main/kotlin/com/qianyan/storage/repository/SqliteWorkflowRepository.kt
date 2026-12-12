@@ -97,6 +97,13 @@ class SqliteWorkflowRepository(
         error_message = a.errorMessage, completed_at = a.completedAt?.toEpochMilliseconds(), attempt_id = a.attemptId.value,
     )
 
+    // M-22-23 · 启动清扫只读查询（零 schema；照 SqliteTaskRepository.findNonTerminalTasks 先例）。
+    override fun findRunningAttempts(startedBefore: Instant): List<WorkflowStepAttempt> =
+        db.workflowQueries.findRunningAttemptsBefore(
+            state = com.qianyan.model.workflow.WorkflowAttemptStatus.RUNNING.name,
+            started_before = startedBefore.toEpochMilliseconds(),
+        ).executeAsList().map(::dbAttempt)
+
     override fun createGate(g: WorkflowHumanGate) = db.workflowQueries.insertGate(
         gate_id = g.gateId.value, workflow_id = g.workflowId?.value, step_id = g.stepId?.value,
         draft_id = g.draftId?.value, gate_key = g.gateKey, status = g.status.name,

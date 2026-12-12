@@ -133,6 +133,25 @@ class AgentSessionUseCases(
         return updated
     }
 
+    /**
+     * M-22-23 · 启动清扫收敛入口（仅新增方法，不改既有签名与语义）：崩溃遗留的进行态会话
+     * （ACTIVE / CREATED）→ 终态。ACTIVE 一步 fail；CREATED 两步法 activate → fail（照 M-6
+     * TaskLifecycleSweeper 先例）。只收 createdAt 不晚于 [threshold] 的遗留（启动时刻阈值，
+     * 清扫跑完后新建的永不误杀）；PAUSED 是用户主动暂停，不在射程。幂等：重复调用 = 0；
+     * 单条失败（状态机拒绝等）跳过不中断、不计入（保守不误杀）。返回清扫条数。
+     */
+    fun sweepOrphanedSessions(threshold: Instant = now()): Int {
+        var swept = 0
+        sessions.findSweepableSessions(threshold).forEach { session ->
+            val converged = runCatching {
+                if (session.status == AgentSessionStatus.CREATED) activate(session.sessionId)
+                fail(session.sessionId)
+            }
+            if (converged.isSuccess) swept++
+        }
+        return swept
+    }
+
     // ---- internals ----
 
     /** 统一状态转换入口：复用 `AgentSessionLifecycleRules` 确定性规则，非法转换类型化拒绝。 */

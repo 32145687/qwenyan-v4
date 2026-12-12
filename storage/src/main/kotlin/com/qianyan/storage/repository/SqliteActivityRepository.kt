@@ -5,6 +5,7 @@ import com.qianyan.model.AgentSessionId
 import com.qianyan.model.ProjectId
 import com.qianyan.model.log.Activity
 import com.qianyan.storage.db.QianyanDb
+import kotlinx.datetime.Instant
 
 /** [ActivityRepository] 的 SQLDelight + SQLite 实现（I4）。 */
 class SqliteActivityRepository(
@@ -37,4 +38,11 @@ class SqliteActivityRepository(
     override fun listByProject(projectId: ProjectId): List<Activity> =
         db.activityQueries.listActivitiesByProject(projectId.value).executeAsList()
             .map { StorageMappers.dbActivity(it) }
+
+    // M-22-23 · 启动清扫只读查询（零 schema；照 SqliteTaskRepository.findNonTerminalTasks 先例）。
+    override fun findRunningActivities(startedBefore: Instant): List<Activity> =
+        db.activityQueries.findRunningActivitiesBefore(
+            state = com.qianyan.model.log.AgentLogStatus.RUNNING.name,
+            started_before = startedBefore.toEpochMilliseconds(),
+        ).executeAsList().map { StorageMappers.dbActivity(it) }
 }
