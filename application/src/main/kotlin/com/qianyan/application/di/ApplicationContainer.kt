@@ -720,6 +720,8 @@ class ApplicationContainer(
             workflowService = workflowService,
             postCommitFinalizerProvider = { postCommitFinalizer },
             workingDrafts = workingDrafts,
+            sessions = agentSessions,
+            activities = activities,
             errorMapper = errorMapper,
         )
 
