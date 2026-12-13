@@ -1560,20 +1560,27 @@ internal fun sessionProposalItems(
     isCommitted: (com.qianyan.model.workspace.InspectorChangeView) -> Boolean,
 ): List<SessionProposalItem> = changes.map { SessionProposalItem(it, isCommitted(it)) }
 
-/** M-28：非终态 Task 识别（纯函数）——PENDING / RUNNING / PAUSED 均为非终态（与 PostCommitFinalizer.stateOf 口径一致）。 */
-internal fun hasNonFinalTask(taskStatuses: List<String>): Boolean =
-    taskStatuses.any { it !in setOf("COMPLETED", "FAILED", "CANCELLED") }
+/** M-28-FIX-2：进行态会话识别（纯函数）——ACTIVE / CREATED 为在途；其余（含 PAUSED/终态）不算运行中。 */
+internal fun hasInFlightSession(sessionStatuses: List<String>): Boolean =
+    sessionStatuses.any { it == "ACTIVE" || it == "CREATED" }
 
-/** M-28：Workflow 在途识别（纯函数）——CREATED / RUNNING 为在途；WAITING_HUMAN（等人）不算运行中。 */
-internal fun hasInFlightWorkflow(workflowStatuses: List<String>): Boolean =
-    workflowStatuses.any { it == "CREATED" || it == "RUNNING" }
+/** M-28-FIX-2：运行中活动识别（纯函数）——RUNNING 为在途。 */
+internal fun hasRunningActivity(activityStatuses: List<String>): Boolean =
+    activityStatuses.any { it == "RUNNING" }
 
-/** M-28：运行态识别汇总（纯函数）——提交后收尾链 / 在途 Workflow / 非终态 Task 任一存在 ⇒ true。 */
+/**
+ * M-28-FIX-2：运行态识别汇总（纯函数）——后台收尾链 / 进行态会话 / 运行中活动任一存在 ⇒ true。
+ *
+ * 判定源由 M-28 的「Workflow/Step 相位 + 关联 Task 状态」换成 M-26 族的 I4 观测信号：
+ * 同步驱动链（rewrite / continueWriting / advance / resume / approve）进行中**必有** ACTIVE 会话
+ * 或 RUNNING 活动，链收敛即转终态 ⇒ 终态回落交给既有重算键；历史遗留的非终态 WorkflowStep
+ * 不再参与判定（44 号 O-1 常驻误报的根因正是这类僵尸 Step）。
+ */
 internal fun hasRunningWork(
-    workflowStatuses: List<String>,
-    linkedTaskStatuses: List<String>,
+    openSessionStatuses: List<String>,
+    runningActivityStatuses: List<String>,
     postCommitPending: Boolean,
-): Boolean = postCommitPending || hasInFlightWorkflow(workflowStatuses) || hasNonFinalTask(linkedTaskStatuses)
+): Boolean = postCommitPending || hasInFlightSession(openSessionStatuses) || hasRunningActivity(runningActivityStatuses)
 
 /**
  * M-28：运行态文本投影（纯函数）——非终态 Task 存在时，把过期的终态 / 空态任务文案（—/空闲/完成）
@@ -1583,42 +1590,38 @@ internal fun runningTaskText(task: String, nonFinalTaskPresent: Boolean): String
     if (nonFinalTaskPresent && (task.isBlank() || task == "—" || task == "空闲" || task == "完成")) "运行中" else task
 
 /**
- * M-28：识别当前作品是否有在途工作（只读查询接线；既有 application 用户层 seam，不改 application 内部）。
- * 口径：本作品各章经 [com.qianyan.application.usecase.workflow.ChapterWorkflowGateway] 投影的章节阶段
- * 在途（PLANNING / WRITING / REVIEWING / REVISING / UPDATING_STORY，含 CONTINUE 链），
- * 或提交后收尾链存在非终态 BACKGROUND / KU Task（既有 postCommitState 查询口径）。
+ * M-28-FIX-2：识别当前作品是否有在途工作（只读查询接线；既有 application 用户层 seam，不改 application 内部）。
+ * 口径（44 号 O-1 两症状同根修复）：本作品 Project 下存在 **ACTIVE/CREATED 会话** 或 **RUNNING 活动**，
+ * 或提交后收尾链存在（postCommitState = PENDING，BACKGROUND / KU Task 口径不变）。
+ *
+ * Workflow/Step 相位源**已移除**：历史遗留的非终态 Step 会让状态栏常驻「任务 运行中」，
+ * 且链收敛后相位摘要不会自行回落（44 号 S2 后半：终态 53 秒仍显示运行中）。
  * 全部 runCatching：单点查询失败降级为「不显示运行态」，不阻断界面。
  */
 internal fun detectRunningWork(
     container: com.qianyan.application.di.ApplicationContainer,
     novelId: com.qianyan.model.NovelId,
 ): Boolean {
-    val chapters = runCatching { container.chapters.listByNovel(novelId, null) }.getOrDefault(emptyList())
-    val workflowStatuses = mutableListOf<String>()
-    val linkedTaskStatuses = mutableListOf<String>()
-    var postCommitPending = false
-    for (chapter in chapters) {
-        val progress = runCatching {
-            container.workflowFacade.getChapterProgress(chapter.chapterId)
-        }.getOrNull()
-        if (progress != null) {
-            // ChapterPhase（用户层投影）→ 运行态词汇（与 [hasInFlightWorkflow] 口径一致）
-            workflowStatuses += when (progress.phase.name) {
-                "PLANNING", "WRITING", "REVIEWING", "REVISING", "UPDATING_STORY" -> "RUNNING"
-                "WAITING_CONFIRMATION" -> "WAITING_HUMAN"
-                else -> progress.phase.name
-            }
-        }
-        val postCommit = runCatching {
-            container.workflowFacade.postCommitState(chapter.chapterId)
-        }.getOrNull()
-        if (postCommit == com.qianyan.application.usecase.workflow.PostCommitStage.PENDING) {
-            // 提交后收尾链非终态（BACKGROUND / KU Task）——既有 Task 投影查询
-            linkedTaskStatuses += "RUNNING"
-            postCommitPending = true
-        }
+    val projectId = runCatching { container.projects.projectOf(novelId).projectId }.getOrNull()
+    val sessionStatuses = if (projectId == null) {
+        emptyList()
+    } else {
+        runCatching { container.agentSessions.sessionsOfProject(projectId).map { it.status.name } }
+            .getOrDefault(emptyList())
     }
-    return hasRunningWork(workflowStatuses, linkedTaskStatuses, postCommitPending)
+    val activityStatuses = if (projectId == null) {
+        emptyList()
+    } else {
+        runCatching { container.activities.listByProject(projectId).map { it.status.name } }
+            .getOrDefault(emptyList())
+    }
+    val postCommitPending = runCatching {
+        container.chapters.listByNovel(novelId, null).any { chapter ->
+            container.workflowFacade.postCommitState(chapter.chapterId) ==
+                com.qianyan.application.usecase.workflow.PostCommitStage.PENDING
+        }
+    }.getOrDefault(false)
+    return hasRunningWork(sessionStatuses, activityStatuses, postCommitPending)
 }
 
 /**
