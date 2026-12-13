@@ -73,7 +73,13 @@ interface WorkflowRepository {
     /** 按 source Draft 查询其唯一的续篇目标（P12.2 Test E：幂等目标解析）。 */
     fun getContinuationBySourceDraft(sourceDraftId: DraftId): WorkflowContinuation?
 
-    /** 按目标 Chapter 查询续篇来源（P12.2 Test E：Ch2 Planning 从 durable continuation 读取 ContinuationReference）。 */
+    /**
+     * 按目标 Chapter 查询续篇来源（P12.2 Test E：Ch2 Planning 从 durable continuation 读取 ContinuationReference）。
+     *
+     * M-30-FIX：同一 target Chapter 允许存在多行（每个 canonical carrier 一轮绑定，设计内不清理），
+     * 本方法语义 = **取最新 carrier 绑定行**（created_at DESC），避免源章修订提交后仍取到旧行、
+     * 被 ContinuationResolver 的「禁止静默换源」正确拒绝而导致续篇永久失败。
+     */
     fun getContinuationByTargetChapter(targetChapterId: com.qianyan.model.ChapterId): WorkflowContinuation?
 
     /** 在给定事务内执行一次写操作（供跨表原子完成）。 */

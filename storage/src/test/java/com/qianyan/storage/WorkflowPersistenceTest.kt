@@ -188,4 +188,61 @@ class WorkflowPersistenceTest {
         )
         assertEquals(WorkflowStepId("S-aaaa"), steps.lastOrNull()?.stepId, "lastOrNull() = 后插入者（当前步语义）")
     }
+
+    /* M-30-FIX：续篇来源读取取**最新** carrier 绑定行（同 target 可有多行，per-carrier 绑定，设计内不清理）。 */
+    @Test
+    fun `continuation by target chapter returns latest carrier binding`() {
+        val repo = newRepo()
+        val wfId = WorkflowId("W-cont")
+        val now = Clock.System.now()
+        repo.createWorkflow(
+            Workflow(wfId, NovelId("n1"), null, WorkflowKind.WRITE_NOVEL, status = WorkflowStatus.CREATED, createdAt = now, updatedAt = now),
+        )
+        val target = com.qianyan.model.ChapterId("C2")
+        val earlier = kotlinx.datetime.Instant.fromEpochMilliseconds(now.toEpochMilliseconds() - 3_600_000)
+
+        // 旧行：上一轮续篇遗留（绑定旧 canonical carrier），created_at 更早
+        repo.createContinuation(
+            WorkflowContinuation(
+                continuationId = WorkflowContinuationId("K-old"), workflowId = wfId,
+                sourceDraftId = DraftId("D-old"), sourceChapterId = com.qianyan.model.ChapterId("C1"),
+                targetChapterId = target, createdAt = earlier,
+            ),
+        )
+        // 新行：本轮按当前 canonical carrier 写入
+        repo.createContinuation(
+            WorkflowContinuation(
+                continuationId = WorkflowContinuationId("K-new"), workflowId = wfId,
+                sourceDraftId = DraftId("D-new"), sourceChapterId = com.qianyan.model.ChapterId("C1"),
+                targetChapterId = target, createdAt = now,
+            ),
+        )
+
+        val got = repo.getContinuationByTargetChapter(target)
+        assertEquals(
+            DraftId("D-new"),
+            got?.sourceDraftId,
+            "同 target 多行时必须取最新 carrier 绑定行（否则续篇会指向旧 carrier 并被『禁止静默换源』拒绝）",
+        )
+    }
+
+    /* M-30-FIX 护栏：单行场景仍返回该行（不得因排序改动丢失结果）。 */
+    @Test
+    fun `continuation by target chapter returns the single row`() {
+        val repo = newRepo()
+        val wfId = WorkflowId("W-cont1")
+        val now = Clock.System.now()
+        repo.createWorkflow(
+            Workflow(wfId, NovelId("n1"), null, WorkflowKind.WRITE_NOVEL, status = WorkflowStatus.CREATED, createdAt = now, updatedAt = now),
+        )
+        val target = com.qianyan.model.ChapterId("C2")
+        repo.createContinuation(
+            WorkflowContinuation(
+                continuationId = WorkflowContinuationId("K-only"), workflowId = wfId,
+                sourceDraftId = DraftId("D-only"), sourceChapterId = com.qianyan.model.ChapterId("C1"),
+                targetChapterId = target, createdAt = now,
+            ),
+        )
+        assertEquals(DraftId("D-only"), repo.getContinuationByTargetChapter(target)?.sourceDraftId)
+    }
 }

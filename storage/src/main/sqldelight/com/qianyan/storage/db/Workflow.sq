@@ -197,8 +197,11 @@ SELECT * FROM WorkflowContinuation WHERE source_draft_id = :source_draft_id AND 
 singleContinuationBySourceDraft:
 SELECT * FROM WorkflowContinuation WHERE source_draft_id = :source_draft_id LIMIT 1;
 
+-- M-30-FIX：同 target Chapter 可有多行 continuation（per-carrier 绑定，设计内不清理）；
+-- 读取侧必须取**最新**绑定行，否则续篇会指向旧 carrier 并被 ContinuationResolver「禁止静默换源」拒绝。
 singleContinuationByTargetChapter:
-SELECT * FROM WorkflowContinuation WHERE target_chapter_id = :target_chapter_id LIMIT 1;
+SELECT * FROM WorkflowContinuation WHERE target_chapter_id = :target_chapter_id
+ORDER BY created_at DESC LIMIT 1;
 -- M-22-23 · 启动清扫只读查询：崩溃遗留的进行态执行尝试（RUNNING）。只读 SELECT，零 schema。
 findRunningAttemptsBefore:
 SELECT * FROM WorkflowStepAttempt
