@@ -181,4 +181,29 @@ class M2728UiProjectionTest {
         val count = Regex("sessionProposalItems\\(").findAll(source).count()
         assertTrue(count >= 2, "两个「本会话提案」区必须共用 sessionProposalItems 投影，实测调用 $count 处")
     }
+
+    /* ---------------- M-32：运行态重算必须随创作页任务链触发 ---------------- */
+
+    /**
+     * 49 号 S3 FAIL 的根因守卫：runningWorkPresent 的重算 LaunchedEffect 若不含创作页任务链 busy，
+     * 链进行中不会重算 ⇒ 状态栏永远不会出现「任务 运行中」。
+     */
+    @Test
+    fun `status running recompute is triggered by agent task chain`() {
+        val source = File("src/jvmMain/kotlin/com/qianyan/app/desktop/Main.kt").readText()
+        val effect = source.substringAfter("LaunchedEffect(state.novel?.novelId")
+            .substringBefore("state.runningWorkPresent")
+        assertTrue(
+            "state.busy" in effect,
+            "M-32：runningWorkPresent 重算键必须包含创作页任务链（state.busy），" +
+                "否则链进行中状态栏不重算、永不显示「任务 运行中」；实测键 = $effect",
+        )
+    }
+
+    /** 显示护栏（M-32 判定点 a/b 的投影侧）：运行中 ⇒ 合入「运行中」；终态 ⇒ 回落原文案。 */
+    @Test
+    fun `running work shows running text then falls back to completed`() {
+        assertEquals("运行中", runningTaskText("完成", true), "链进行中必须显示「运行中」")
+        assertEquals("完成", runningTaskText("完成", false), "链结束后必须回落为「完成」")
+    }
 }

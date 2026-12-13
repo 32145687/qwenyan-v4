@@ -23,6 +23,16 @@ private fun translateFailedSummary(text: String): String? {
 }
 
 /**
+ * M-33：HTTP 状态码按**词边界**判定，不用裸子串。
+ *
+ * 裸子串 `"429" in lower` 会被错误 detail 里的 UUID（如 `…53142931…` 含 `4293`）或长数字
+ * （如 `54031` 含 `403`）误命中，把真实错误翻成「调用太频繁」/「API Key 无效」；
+ * 词边界下这些位置的前后均为字字符，不构成边界，只有独立的 `429` / `HTTP 429` 才命中。
+ */
+private val http429Pattern = Regex("""\b429\b""")
+private val httpAuthStatusPattern = Regex("""\b(401|403)\b""")
+
+/**
  * 把内部错误文本翻译为用户可读提示。
  *
  * 活动日志 / 任务异常里会带 `InvalidPlanningOutput(...)`、JSON 解析细节、HTTP 状态等内部信息；
@@ -51,10 +61,10 @@ internal fun userFacingErrorText(raw: String?): String? {
         "missing_focus_chapter" in lower || "missingfocuschapter" in lower || "activechapterid" in lower ->
             "这个任务需要先选中一个章节。请在左侧选择章节后再试。"
 
-        "ratelimit" in lower || "rate limit" in lower || "429" in lower ->
+        "ratelimit" in lower || "rate limit" in lower || http429Pattern.containsMatchIn(lower) ->
             "调用太频繁了，请稍后再试。"
 
-        "authenticationfailed" in lower || "401" in lower || "403" in lower ||
+        "authenticationfailed" in lower || httpAuthStatusPattern.containsMatchIn(lower) ||
             "api key" in lower || "apikey" in lower || "credentialmissing" in lower ->
             "API Key 无效或未配置，请到「设置 › AI Provider」检查。"
 

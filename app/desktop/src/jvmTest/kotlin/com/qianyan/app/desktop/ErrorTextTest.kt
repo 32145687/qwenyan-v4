@@ -127,4 +127,42 @@ class ErrorTextTest {
             "作者中止路径必须保留中止字样（唯一合法出现处）",
         )
     }
+
+    // ---------- M-33：HTTP 状态码必须按词边界判定（UUID 内的 429 不得误判限流） ----------
+
+    /** 49 号 O-2 实锤：InvalidContinuationSource 的 Draft UUID 含 …53142931…，裸子串会误命中 429。 */
+    private val continuationSourceError =
+        "InvalidContinuationSource(detail=continuation reference 指向 Draft(53142931-e93c-4e3b-9dc9-cd643ba24593)，" +
+            "但 Chapter(cf070563-63e0-44f9-96b8-8d7c08a1c86e) 当前 Canonical carrier 是 " +
+            "0c662ee3-ce2b-41fe-82dd-58f5dd592d83；禁止静默换源)"
+
+    @Test
+    fun `uuid containing 429 digit run is not translated to rate limit`() {
+        val text = userFacingErrorText(continuationSourceError) ?: error("必须给出可读文案")
+        assertFalse("调用太频繁" in text, "UUID 内的 429 不得触发限流文案：$text")
+        assertFalse("429" in text, "文案不得回显原始状态码：$text")
+    }
+
+    @Test
+    fun `real http 429 still maps to rate limit`() {
+        listOf(
+            "ProviderException: HTTP 429 Too Many Requests",
+            "429",
+            "status=429",
+            "ProviderRateLimitExceeded",
+        ).forEach { raw ->
+            val text = userFacingErrorText(raw) ?: error("必须给出可读文案：$raw")
+            assertTrue("调用太频繁" in text, "真 429 必须译限流句：$raw → $text")
+        }
+    }
+
+    @Test
+    fun `auth status codes keep word boundary semantics`() {
+        listOf("ProviderAuthenticationFailed(401)", "HTTP 403 Forbidden").forEach { raw ->
+            val text = userFacingErrorText(raw) ?: error("必须给出可读文案：$raw")
+            assertTrue("API Key" in text, "真 401/403 必须译鉴权句：$raw → $text")
+        }
+        val longDigit = userFacingErrorText("Draft(54031) failed") ?: ""
+        assertFalse("API Key" in longDigit, "长数字内的 403 不得误判鉴权：$longDigit")
+    }
 }

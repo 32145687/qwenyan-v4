@@ -396,7 +396,16 @@ fun AppShell(state: DesktopAppState, window: ComposeWindow, onClose: () -> Unit)
         state.workspace.load()
     }
     // M-28：运行态识别（既有状态刷新点驱动：作品 / 选择 / 刷新键 / 写作忙收敛；无常驻轮询）。
-    LaunchedEffect(state.novel?.novelId, state.refreshKey, state.gateRefreshKey, state.workspace.selection, state.writerBusy) {
+    // M-32：补上创作页任务链 busy（key 4 = state.busy）——链开始时只有它变化，不加则 runningWorkPresent
+    // 不重算，状态栏在整条链期间都不会出现「任务 运行中」（49 号 S3 FAIL 的根因）。
+    LaunchedEffect(
+        state.novel?.novelId,
+        state.refreshKey,
+        state.gateRefreshKey,
+        state.workspace.selection,
+        state.writerBusy,
+        state.busy,
+    ) {
         val novelId = state.novel?.novelId
         state.runningWorkPresent = if (novelId == null) {
             false
