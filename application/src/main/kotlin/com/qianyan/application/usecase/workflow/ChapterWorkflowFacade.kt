@@ -5,11 +5,18 @@ import com.qianyan.application.error.ApplicationException
 import com.qianyan.application.error.ErrorMapper
 import com.qianyan.application.error.userFacingFailureText
 import com.qianyan.application.usecase.UseCase
+import com.qianyan.application.usecase.author.ObservationCollector
 import com.qianyan.application.usecase.writing.WritingSnapshot
+import com.qianyan.model.AuthorObservationId
 import com.qianyan.model.ChapterId
 import com.qianyan.model.DraftId
 import com.qianyan.model.NovelId
 import com.qianyan.model.VariantId
+import com.qianyan.model.author.AuthorCoreScope
+import com.qianyan.model.author.AuthorEvidenceType
+import com.qianyan.model.author.AuthorObservation
+import com.qianyan.model.author.AuthorObservationSource
+import com.qianyan.model.change.TextDiffer
 import com.qianyan.model.workflow.HumanDecision
 import com.qianyan.model.workflow.HumanGateStatus
 import com.qianyan.model.workflow.Workflow
@@ -20,7 +27,9 @@ import com.qianyan.model.workflow.WorkflowStatus
 import com.qianyan.model.workflow.WorkflowStep
 import com.qianyan.model.workflow.WorkflowStepPhase
 import com.qianyan.model.workflow.WorkflowStepStatus
+import com.qianyan.model.workingdraft.WorkingDraft
 import com.qianyan.model.workingdraft.WorkingDraftId
+import com.qianyan.model.workingdraft.WorkingDraftStatus
 import com.qianyan.storage.repository.DraftRepository
 import com.qianyan.storage.repository.WorkflowRepository
 import java.util.UUID
@@ -55,6 +64,8 @@ class ChapterWorkflowFacade(
     private val sessions: com.qianyan.application.usecase.session.AgentSessionUseCases,
     /** M-26C · 驱动链可观测性：复用既有 I4 活动语义。 */
     private val activities: com.qianyan.application.usecase.log.ActivityUseCases,
+    /** M-36 · P1 决策观测接线：门决策 → AuthorObservation（best-effort，fail-open）。 */
+    private val observations: ObservationCollector,
     errorMapper: ErrorMapper,
 ) : ChapterWorkflowGateway, UseCase(errorMapper) {
 
@@ -162,13 +173,17 @@ class ChapterWorkflowFacade(
     override fun approve(chapterId: ChapterId): ChapterWorkflowProgress {
         val wf = requireWorkflowByChapter(chapterId)
         // M-26C：幂等分支与主分支共享同一观测窗口（一次调用 = 一个窗口），kind = APPROVE。
-        return observeDriverEntry(wf.novelId, "APPROVE", "「通过确认」推进链") {
-            approveAndAdvance(wf, chapterId)
+        return observeDriverEntry(wf.novelId, "APPROVE", "「通过确认」推进链") { sessionId ->
+            approveAndAdvance(wf, chapterId, sessionId)
         }
     }
 
     /** M-26C：approve 的决议 + 推进主体（原语义零改动，仅被观测窗口包裹）。 */
-    private fun approveAndAdvance(wf: Workflow, chapterId: ChapterId): ChapterWorkflowProgress {
+    private fun approveAndAdvance(
+        wf: Workflow,
+        chapterId: ChapterId,
+        sessionId: String,
+    ): ChapterWorkflowProgress {
         val gateId = wf.pendingGateId
         if (gateId == null) {
             // O-52：批准已收尾（pendingGateId 已清空）⇒ 幂等 no-op，覆盖同一次双击的第二击 / 重复恢复。
@@ -178,7 +193,10 @@ class ChapterWorkflowFacade(
             }
             throw ApplicationException(ApplicationError.InvalidOperation("chapter $chapterId 无待确认闸门"))
         }
+        val pendingWorkingDraft = latestWorkingDraft(chapterId, wf)
         guard { orchestrator.approveGate(gateId) }
+        // M-36：决议已成立 → 采集作者决策观测（fail-open；不阻塞后续推进）。
+        recordDecisionObservation(wf, chapterId, gateId.value, AuthorEvidenceType.ADOPT, sessionId, pendingWorkingDraft)
         // O-52：批准 = 决议 + 提交事实；显式推进完成 CONFIRMATION（清 pendingGateId）→ KNOWLEDGE_UPDATE → COMPLETED。
         guard { orchestrator.runForward(wf.workflowId) }
         return getChapterProgress(chapterId)
@@ -198,7 +216,11 @@ class ChapterWorkflowFacade(
                 throw ApplicationException(ApplicationError.InvalidOperation("chapter $chapterId 无待确认闸门"))
             }
         } else {
+            // M-36：决议前取工作产物（提交后可能已废弃，取不到则如实留空）。
+            val pendingWorkingDraft = latestWorkingDraft(chapterId, wf)
             guard { orchestrator.approveDecisionOnly(gateId) }
+            // M-36：快路径决议同样采集（无驱动会话窗口 ⇒ sessionId 留空）。
+            recordDecisionObservation(wf, chapterId, gateId.value, AuthorEvidenceType.ADOPT, null, pendingWorkingDraft)
         }
         ensurePostCommitJob(chapterId)
         return getChapterProgress(chapterId)
@@ -255,6 +277,8 @@ class ChapterWorkflowFacade(
             return getChapterProgress(chapterId)
         }
         guard { workflowService.rejectGate(gateId, HumanDecision.REJECTED) }
+        // M-36：拒绝决议已成立 → 采集 REJECT 观测（fail-open，不改拒绝语义）。
+        recordDecisionObservation(wf, chapterId, gateId.value, AuthorEvidenceType.REJECT, null, null)
         return getChapterProgress(chapterId)
     }
 
@@ -309,12 +333,13 @@ class ChapterWorkflowFacade(
         novelId: NovelId,
         kind: String,
         label: String,
-        block: () -> ChapterWorkflowProgress,
+        block: (String) -> ChapterWorkflowProgress,
     ): ChapterWorkflowProgress {
         val sessionId = sessions.activate(sessions.startSession(novelId).sessionId).sessionId
         val activityId = activities.start(sessionId, kind, "$label：推进").activityId
         return try {
-            val progress = block()
+            // M-36：把驱动会话 ID 交给调用体，供决策观测记录归属（既有语义零改动）。
+            val progress = block(sessionId.value)
             if (progress.phase == ChapterPhase.FAILED) {
                 activities.fail(activityId, userFacingFailureText("", progress.failureMessage ?: "$label 推进失败"))
                 runCatching { sessions.fail(sessionId) }
@@ -334,6 +359,76 @@ class ChapterWorkflowFacade(
     /** 失败原因文本：类型化错误取 error 描述，其余取 message（照 WriterFacade 同款口径）。 */
     private fun describeFailure(t: Throwable): String =
         (t as? ApplicationException)?.error?.toString() ?: (t.message ?: t.toString())
+
+    /**
+     * M-36 · P1 决策观测接线：把一次**已成立**的人工门决议写入既有 Observation 链路
+     * （`ObservationCollector.record` → Evidence → CoreCandidate）。
+     *
+     * 边界（§二/§三）：
+     *  - **best-effort fail-open**：整体 `runCatching`，采集异常绝不影响决议结果与后续推进；
+     *  - **零新事实源**：复用既有 AuthorObservation / Evidence / Candidate 链路，不新增表/列/迁移；
+     *  - **不携带正文**：metadata 只放归属与 diff 统计（novelId / chapterId / gateId / sessionId /
+     *    chain / workingDraftId / diffAddedLines / diffRemovedLines）；
+     *  - **幂等**：observationId 由 `gateId + decision` 确定性推导，同一决议重复提交不产生第二条观测。
+     */
+    private fun recordDecisionObservation(
+        wf: Workflow,
+        chapterId: ChapterId,
+        gateId: String,
+        decision: AuthorEvidenceType,
+        sessionId: String?,
+        workingDraft: WorkingDraft?,
+    ) {
+        runCatching {
+            val metadata = buildMap {
+                put("novelId", wf.novelId.value)
+                put("chapterId", chapterId.value)
+                put("gateId", gateId)
+                if (sessionId != null) put("sessionId", sessionId)
+                // 修改链（WriterFacade.rewrite → startChapter(REWRITE_CHAPTER)）与生成链区分。
+                put("chain", if (wf.kind == WorkflowKind.REWRITE_CHAPTER) "REWRITE" else "GENERATE")
+                if (workingDraft != null) {
+                    put("workingDraftId", workingDraft.workingDraftId.value)
+                    val baseText = workingDraft.base.baseDraftId
+                        ?.let { id -> draftRepository.getById(id)?.content }
+                        .orEmpty()
+                    val diff = TextDiffer.diff(baseText, workingDraft.content)
+                    put("diffAddedLines", diff.addedLines.toString())
+                    put("diffRemovedLines", diff.removedLines.toString())
+                }
+            }
+            observations.record(
+                AuthorObservation(
+                    observationId = AuthorObservationId("decision-$gateId-${decision.name.lowercase()}"),
+                    scope = AuthorCoreScope.NOVEL,
+                    decisionType = decision,
+                    novelId = wf.novelId,
+                    source = AuthorObservationSource.USER_DECISION,
+                    metadata = metadata,
+                    occurredAt = Clock.System.now(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * M-36 · 该章节 Workflow 最近一个携带 `WORKING:<id>` 引用的 WRITING/REVISION Step 对应的
+     * WorkingDraft（未提交工作产物；DISCARDED 视为已废弃）；取不到 → null。只读，best-effort。
+     */
+    private fun latestWorkingDraft(chapterId: ChapterId, wf: Workflow): WorkingDraft? = runCatching {
+        val ref = workflowRepository.listSteps(wf.workflowId)
+            .lastOrNull { step ->
+                step.chapterId == chapterId &&
+                    (step.phase == WorkflowStepPhase.WRITING || step.phase == WorkflowStepPhase.REVISION) &&
+                    step.resultReference?.startsWith(WritingSnapshot.WORKING_REF_PREFIX) == true
+            }
+            ?.resultReference
+            ?: return null
+        val workingDraftId = ref.removePrefix(WritingSnapshot.WORKING_REF_PREFIX)
+        // 候选未提交即有效：校验后状态为 VALIDATED / INVALID 仍属该轮工作产物（DISCARDED 才是废弃）。
+        workingDrafts.get(WorkingDraftId(workingDraftId))
+            .takeIf { it.status != WorkingDraftStatus.DISCARDED }
+    }.getOrNull()
 
     /* ---------- 用户层进度投影（只读；不推进状态） ---------- */
 

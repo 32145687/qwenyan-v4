@@ -722,6 +722,7 @@ class ApplicationContainer(
             workingDrafts = workingDrafts,
             sessions = agentSessions,
             activities = activities,
+            observations = observationCollector,
             errorMapper = errorMapper,
         )
 
