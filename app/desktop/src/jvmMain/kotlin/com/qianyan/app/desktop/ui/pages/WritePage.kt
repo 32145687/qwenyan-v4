@@ -18,8 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +45,10 @@ import com.qianyan.app.desktop.ui.DesktopAppState
 import com.qianyan.app.desktop.ui.EmptyState
 import com.qianyan.app.desktop.ui.HLine
 import com.qianyan.app.desktop.ui.LoadingState
+import com.qianyan.app.desktop.ui.QianyanMenu
+import com.qianyan.app.desktop.ui.QianyanMenuItem
+import com.qianyan.app.desktop.ui.QianyanMenuNote
+import com.qianyan.app.desktop.ui.QianyanMenuSeparator
 import com.qianyan.app.desktop.ui.Workspace
 import com.qianyan.app.desktop.ui.ProseSize
 import com.qianyan.app.desktop.ui.exportChapterToTxt
@@ -660,28 +662,28 @@ private fun ChapterBar(
             }
             Box {
                 ActionButton("···", ActionLevel.TEXT, true) { setMenuOpen(true) }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { setMenuOpen(false) }) {
-                    MenuEntry("上一章") { setMenuOpen(false); onPrev() }
-                    MenuEntry("下一章") { setMenuOpen(false); onNext() }
+                QianyanMenu(expanded = menuOpen, onDismiss = { setMenuOpen(false) }) {
+                    QianyanMenuItem("上一章") { setMenuOpen(false); onPrev() }
+                    QianyanMenuItem("下一章") { setMenuOpen(false); onNext() }
                     // O-33：续篇（生成下一章并进入人工门）；前置不满足时由 Controller 给明确降级文案。
-                    MenuEntry("续篇 · 从本章续写下一章") { setMenuOpen(false); onContinueNext() }
-                    MenuSeparator()
+                    QianyanMenuItem("续篇 · 从本章续写下一章") { setMenuOpen(false); onContinueNext() }
+                    QianyanMenuSeparator()
                     ProseSize.entries.forEach { p ->
-                        MenuEntry("字号 · ${p.label}${if (p == state.proseSize) "  ✓" else ""}") {
+                        QianyanMenuItem("字号 · ${p.label}", checked = p == state.proseSize) {
                             setMenuOpen(false)
                             state.proseSize = p
                         }
                     }
-                    MenuSeparator()
-                    MenuEntry("专注模式") { setMenuOpen(false); state.toggle(com.qianyan.app.desktop.ui.PanelToggle.FOCUS) }
-                    MenuEntry("历史") { setMenuOpen(false); state.nav = Workspace.HISTORY }
-                    MenuEntry("导出当前章节为 TXT…") { setMenuOpen(false); onExport() }
-                    MenuEntry("定稿确认") { setMenuOpen(false); onConfirmFinal() }
+                    QianyanMenuSeparator()
+                    QianyanMenuItem("专注模式") { setMenuOpen(false); state.toggle(com.qianyan.app.desktop.ui.PanelToggle.FOCUS) }
+                    QianyanMenuItem("历史") { setMenuOpen(false); state.nav = Workspace.HISTORY }
+                    QianyanMenuItem("导出当前章节为 TXT…") { setMenuOpen(false); onExport() }
+                    QianyanMenuItem("定稿确认") { setMenuOpen(false); onConfirmFinal() }
                     // 只有 Gate 已关闭时才引导去 Agent 重新发起；PENDING Gate 未关闭时会被 Gate 阻塞。
                     if (!ui.waitingForUser) {
-                        MenuEntry("去 Agent 重新发起") { setMenuOpen(false); state.nav = Workspace.CREATE }
+                        QianyanMenuItem("去 Agent 重新发起") { setMenuOpen(false); state.nav = Workspace.CREATE }
                     }
-                    MenuPending("自动保存 · 已开启", "停止输入 1.2 秒后写入当前 Draft（待审候选不会自动保存）")
+                    QianyanMenuNote("自动保存 · 已开启", "停止输入 1.2 秒后写入当前 Draft（待审候选不会自动保存）")
                 }
             }
         }
@@ -747,29 +749,6 @@ private fun ChapterBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun MenuEntry(label: String, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label, style = MaterialTheme.typography.bodyMedium, color = QianyanTheme.palette.text2) },
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun MenuSeparator() {
-    HLine(Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-}
-
-/** 菜单里的「未接入」说明行（不可点击，只说明接入点）。 */
-@Composable
-private fun MenuPending(label: String, useCase: String) {
-    val palette = QianyanTheme.palette
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = palette.text3)
-        Text(useCase, style = QianyanCodeStyle, color = palette.text3)
     }
 }
 
